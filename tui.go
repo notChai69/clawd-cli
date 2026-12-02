@@ -294,6 +294,30 @@ func (m *model) layout() {
 		vh = 3
 	}
 	m.vp.Width, m.vp.Height = m.w, vh
+	if m.game != nil {
+		side, pw, ph := m.gameDock(vh)
+		if side != m.game.side || pw != m.game.pw {
+			defer m.refresh() // ширина чата поменялась — перерисовать сообщения
+		}
+		m.game.side, m.game.pw, m.game.ph = side, pw, ph
+		if side {
+			m.vp.Width = m.chatW()
+		} else {
+			m.vp.Height = max(3, vh-ph)
+		}
+	}
+}
+
+// fullVH — высота чата без окошка игры.
+func (m *model) fullVH() int {
+	g := m.game
+	m.game = nil
+	defer func() { m.game = g }()
+	vw, vh := m.vp.Width, m.vp.Height
+	m.layout()
+	h := m.vp.Height
+	m.vp.Width, m.vp.Height = vw, vh
+	return h
 }
 
 func (m *model) overlayHeight() int {
@@ -571,6 +595,11 @@ func (m *model) welcome() string {
 }
 
 func (m *model) refresh() {
+	if cw := m.chatW(); cw != m.w { // игра справа — сообщения уже
+		w := m.w
+		m.w = cw
+		defer func() { m.w = w }()
+	}
 	var parts []string
 	if len(m.msgs) == 0 && m.live == nil && !m.busy {
 		parts = append(parts, m.welcome())
@@ -1335,7 +1364,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.tpick != nil && !m.picker {
 			return m, m.themeKey(msg)
 		}
-		if m.game != nil && !m.picker {
+		if m.game != nil && m.game.typing && k == "tab" && len(m.pal) == 0 && !m.picker { // обратно к игре
+			m.game.typing = false
+			m.ta.Blur()
+			m.layout()
+			return m, nil
+		}
+		if m.game != nil && !m.game.typing && !m.picker {
 			cmd := m.gameKey(msg)
 			m.layout()
 			return m, cmd

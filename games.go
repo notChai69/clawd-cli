@@ -28,6 +28,9 @@ type gameUI struct {
 	tops    map[string]Ev
 	topGame int
 	doneAt  time.Time // Клод закончил, пока играли
+	typing  bool      // Tab: клавиши — в поле ввода, игра на паузе
+	side    bool      // окошко справа (иначе снизу)
+	pw, ph  int
 }
 
 type gameTickMsg struct{ gen int }
@@ -54,6 +57,8 @@ func (m *model) openGame(arg string) tea.Cmd {
 	}
 	m.pal, m.panelOn = nil, false
 	m.ta.Blur()
+	m.game.typing = false
+	defer func() { m.layout(); m.refresh() }()
 	arg = strings.ToLower(strings.TrimSpace(arg))
 	if arg == "top" || arg == "топ" {
 		m.game.mode = gmTop
@@ -79,9 +84,9 @@ func (m *model) closeGame() {
 	m.refresh()
 }
 
-// масштаб пикселей: крупно, если влезает по высоте
-func (m *model) gameScale(rowsAt2 int) int {
-	if m.vp.Height-5 >= rowsAt2 && m.w-10 >= 40 {
+// масштаб пикселей: крупно, если окошко справа влезает и чату остаётся место
+func (m *model) gameScale(rowsAt2, colsAt2 int) int {
+	if m.fullVH()-4 >= rowsAt2 && m.w-colsAt2-6 >= 50 {
 		return 2
 	}
 	return 1
@@ -92,9 +97,9 @@ func (m *model) startGame() tea.Cmd {
 	scale := 1
 	switch gi.id {
 	case "snake":
-		scale = m.gameScale(14)
+		scale = m.gameScale(14, 40)
 	case "tetris":
-		scale = m.gameScale(20)
+		scale = m.gameScale(20, 33)
 	}
 	m.game.g, m.game.id = gi.mk(scale), gi.id
 	m.game.mode, m.game.paused, m.game.sent = gmPlay, false, false
@@ -121,7 +126,7 @@ func (m *model) onGameTick(msg gameTickMsg) tea.Cmd {
 	if gu == nil || msg.gen != gu.gen || gu.mode != gmPlay || gu.g == nil {
 		return nil
 	}
-	if gu.paused || m.ask != nil { // пауза; на вопрос Клода — тоже
+	if gu.paused || gu.typing || m.ask != nil { // пауза; на вопрос Клода — тоже
 		return gameTick(gu.gen, 150*time.Millisecond)
 	}
 	gu.g.step()
@@ -139,6 +144,11 @@ func (m *model) gameKey(msg tea.KeyMsg) tea.Cmd {
 		m.closeGame()
 		return nil
 	}
+	if k == "tab" && !(gu.mode == gmTop) { // к чату: поле ввода, игра на паузе
+		gu.typing = true
+		m.ta.Focus()
+		return nil
+	}
 	switch gu.mode {
 	case gmMenu:
 		switch dirKey(k) {
@@ -148,7 +158,7 @@ func (m *model) gameKey(msg tea.KeyMsg) tea.Cmd {
 			gu.idx = (gu.idx + 1) % len(gameList)
 		case "enter", "space":
 			return m.startGame()
-		case "t", "е", "tab":
+		case "t", "е":
 			gu.mode, gu.topGame = gmTop, gu.idx
 		case "esc", "q", "й":
 			m.closeGame()
@@ -177,7 +187,7 @@ func (m *model) gameKey(msg tea.KeyMsg) tea.Cmd {
 			switch dirKey(k) {
 			case "enter", "space", "r", "к":
 				return m.startGame()
-			case "t", "е", "tab":
+			case "t", "е":
 				gu.mode, gu.topGame = gmTop, gu.idx
 			case "esc", "q", "й":
 				gu.mode = gmMenu
@@ -235,128 +245,163 @@ func (m *model) claudeLine() string {
 	return m.th.Faint.Render("Клод свободен — Esc, чтобы вернуться к чату")
 }
 
-func (m *model) gameView(h int) string {
+// --- окошко игры: справа от чата или под ним (зависит от игры и размера терминала) ---
+
+const gamePanelW = 34 // ширина меню/топа (без рамки)
+
+// gameBody — строки окошка без рамки и его ширина (постоянная для режима, чтобы окно не дёргалось).
+func (m *model) gameBody() ([]string, int) {
 	gu := m.game
-	iw := m.w - 8
-	var title string
-	var body []string
-	var hint string
+	var lines []string
+	w := gamePanelW
 	switch gu.mode {
 	case gmMenu:
-		title = m.th.Accent.Bold(true).Render("🎮 Мини-игры") + m.th.Faint.Render("  — играй, пока Клод работает")
-		body = append(body, "")
+		lines = append(lines, m.th.Accent.Bold(true).Render("🎮 Мини-игры"), "")
 		for i, g := range gameList {
 			best := ""
 			if t := gu.tops[g.id]; t != nil && t.F("my") > 0 {
-				best = fmt.Sprintf("рекорд %d", int(t.F("my")))
-				if p := int(t.F("place")); p > 0 {
-					best += fmt.Sprintf(" · #%d из %d", p, int(t.F("total")))
-				}
+				best = fmt.Sprint(int(t.F("my")))
 			}
-			line := fmt.Sprintf(" %d  %s  %-11s %s", i+1, g.icon, g.name, m.th.Muted.Render(g.desc))
+			name := fmt.Sprintf("%d %s %s", i+1, g.icon, g.name)
+			pad := max(1, w-2-lipgloss.Width(name)-lipgloss.Width(best))
 			if i == gu.idx {
-				body = append(body, m.th.Accent.Render("❯")+lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(m.th.P.Text)).Render(line)+"   "+m.th.Warn.Render(best))
+				lines = append(lines, m.th.Accent.Render("❯ ")+m.th.Text.Bold(true).Render(name)+strings.Repeat(" ", pad)+m.th.Warn.Render(best))
 			} else {
-				body = append(body, " "+m.th.Text.Render(line)+"   "+m.th.Faint.Render(best))
+				lines = append(lines, "  "+m.th.Muted.Render(name)+strings.Repeat(" ", pad)+m.th.Faint.Render(best))
 			}
 		}
-		hint = "↑↓ — выбрать · Enter — играть · T — топ · Esc — к чату"
+		lines = append(lines, "", m.th.Faint.Render(trunc(gameList[gu.idx].desc, w)), "",
+			m.th.Faint.Render("↑↓ Enter · T — топ · Esc"))
 	case gmTop:
 		g := gameList[gu.topGame]
-		var tabs []string
-		for i, x := range gameList {
-			if i == gu.topGame {
-				tabs = append(tabs, lipgloss.NewStyle().Background(lipgloss.Color(m.th.P.Accent)).Foreground(lipgloss.Color(m.th.P.Panel)).Bold(true).Padding(0, 1).Render(x.icon+" "+x.name))
-			} else {
-				tabs = append(tabs, m.th.Muted.Padding(0, 1).Render(x.name))
-			}
-		}
-		title = m.th.Accent.Bold(true).Render("🏆 Топ игроков") + "  " + strings.Join(tabs, "")
-		body = append(body, "")
+		lines = append(lines, m.th.Accent.Bold(true).Render("🏆 Топ")+m.th.Faint.Render("  ◀ ")+m.th.Text.Bold(true).Render(g.icon+" "+g.name)+m.th.Faint.Render(" ▶"), "")
 		t := gu.tops[g.id]
-		if t == nil {
-			body = append(body, m.th.Faint.Render("   загружаю…"))
-		} else if len(t.L("items")) == 0 {
-			body = append(body, m.th.Faint.Render("   пока никто не играл — будь первым"))
-		} else {
+		n := 0
+		switch {
+		case t == nil:
+			lines = append(lines, m.th.Faint.Render(" загружаю…"))
+			n = 1
+		case len(t.L("items")) == 0:
+			lines = append(lines, m.th.Faint.Render(" пока никто не играл"))
+			n = 1
+		default:
 			for i, it := range t.L("items") {
 				e := Ev(it.(map[string]any))
-				name := trunc(e.S("name"), 20)
-				line := fmt.Sprintf("  %s  %-20s  %8d", medal(i), name, int(e.F("score")))
-				if e.B("me") {
-					body = append(body, m.th.Accent.Bold(true).Render(line+"  ← ты"))
-				} else if i < 3 {
-					body = append(body, m.th.Text.Render(line))
-				} else {
-					body = append(body, m.th.Muted.Render(line))
+				sc := fmt.Sprint(int(e.F("score")))
+				name := trunc(e.S("name"), w-12)
+				l := medal(i) + " " + name
+				l += strings.Repeat(" ", max(1, w-lipgloss.Width(l)-lipgloss.Width(sc))) + sc
+				switch {
+				case e.B("me"):
+					lines = append(lines, m.th.Accent.Bold(true).Render(l))
+				case i < 3:
+					lines = append(lines, m.th.Text.Render(l))
+				default:
+					lines = append(lines, m.th.Muted.Render(l))
 				}
+				n++
 			}
 			if p := int(t.F("place")); p > 10 {
-				body = append(body, m.th.Faint.Render("   …"), m.th.Accent.Render(fmt.Sprintf("  %3d.  ты — %d", p, int(t.F("my")))))
+				lines = append(lines, m.th.Accent.Render(fmt.Sprintf("%3d. ты — %d", p, int(t.F("my")))))
+				n++
 			}
 		}
-		hint = "←→ — игра · Enter — сыграть · Esc — назад"
+		for ; n < 11; n++ {
+			lines = append(lines, "")
+		}
+		lines = append(lines, "", m.th.Faint.Render("←→ игра · Enter · Esc"))
 	case gmPlay:
 		gi := gameList[gu.idx]
+		board := gu.g.view(m.th)
+		bw := lipgloss.Width(board[0])
+		w = max(bw, 26)
 		sc := gu.g.score()
 		best := 0
 		if t := gu.tops[gu.id]; t != nil {
 			best = int(t.F("my"))
 		}
-		title = m.th.Accent.Bold(true).Render(gi.icon+" "+gi.name) + m.th.Faint.Render("   счёт ") + m.th.Text.Bold(true).Render(fmt.Sprint(sc))
+		l := m.th.Accent.Bold(true).Render(gi.icon+" "+gi.name) + "  " + m.th.Text.Bold(true).Render(fmt.Sprint(sc))
 		if best > 0 {
-			title += m.th.Faint.Render("   рекорд ") + m.th.Warn.Render(fmt.Sprint(max(best, sc)))
+			r := m.th.Faint.Render("рекорд ") + m.th.Warn.Render(fmt.Sprint(max(best, sc)))
+			l += strings.Repeat(" ", max(1, w-lipgloss.Width(l)-lipgloss.Width(r))) + r
 		}
-		board := gu.g.view(m.th)
-		if gu.g.over() {
+		lines = append(lines, l)
+		bgc := lipgloss.Color(m.th.P.Panel)
+		// надпись поверх поля — на фоне поля, а не дырой в нём
+		over := func(rows ...[2]any) {
+			mid := max(0, len(board)/2-len(rows)/2)
+			for i, r := range rows {
+				if mid+i >= len(board) {
+					continue
+				}
+				t := r[1].(string)
+				txt := r[0].(lipgloss.Style).Background(bgc).Render(t)
+				l := max(0, (bw-lipgloss.Width(t))/2)
+				pad := lipgloss.NewStyle().Background(bgc)
+				board[mid+i] = pad.Render(strings.Repeat(" ", l)) + txt + pad.Render(strings.Repeat(" ", max(0, bw-l-lipgloss.Width(t))))
+			}
+		}
+		switch {
+		case gu.g.over():
 			msg := "Игра окончена"
 			if sc > best && sc > 0 {
 				msg = "🎉 Новый рекорд!"
 			}
-			ov := []string{"", m.th.Err.Bold(true).Render(msg) + m.th.Text.Render(fmt.Sprintf("  счёт %d", sc)), m.th.Muted.Render("Enter — ещё раз · T — топ · Esc — меню"), ""}
-			mid := max(0, len(board)/2-2)
-			for i, l := range ov {
-				if mid+i < len(board) {
-					board[mid+i] = lipgloss.PlaceHorizontal(lipgloss.Width(board[0]), lipgloss.Center, l)
-				}
-			}
-		} else if gu.paused {
-			mid := len(board) / 2
-			board[mid] = lipgloss.PlaceHorizontal(lipgloss.Width(board[0]), lipgloss.Center, m.th.Warn.Bold(true).Render("⏸ пауза — любая клавиша"))
+			over([2]any{m.th.Err.Bold(true), msg}, [2]any{m.th.Text, fmt.Sprintf("счёт %d", sc)}, [2]any{m.th.Muted, "Enter — ещё · Esc — меню"})
+		case gu.typing:
+			over([2]any{m.th.Warn.Bold(true), "⏸ пишешь в чат"}, [2]any{m.th.Muted, "Tab — обратно к игре"})
+		case gu.paused:
+			over([2]any{m.th.Warn.Bold(true), "⏸ пауза"}, [2]any{m.th.Muted, "любая клавиша"})
 		}
-		body = append(body, board...)
-		hint = gu.g.hint() + " · P — пауза · Esc — меню"
-	}
-	// сборка в рамку ровно на h строк
-	inner := h - 2
-	lines := []string{title, ""}
-	room := inner - 4
-	if len(body) > room {
-		if gu.mode == gmPlay {
-			body = []string{"", m.th.Warn.Render("окно маловато для этой игры — растяни терминал")}
-		} else {
-			body = body[:room]
+		for _, b := range board {
+			lines = append(lines, lipgloss.PlaceHorizontal(w, lipgloss.Center, b))
 		}
+		lines = append(lines, m.th.Faint.Render(trunc(gu.g.hint()+" · P пауза · Tab чат · Esc", w)))
 	}
-	if gu.mode == gmPlay && len(body) < room { // поле — по центру по высоте
-		pad := (room - len(body)) / 2
-		body = append(make([]string, pad), body...)
+	return lines, w
+}
+
+func (m *model) gameBox() string {
+	lines, w := m.gameBody()
+	bc := m.th.P.Accent
+	if m.game.typing {
+		bc = m.th.P.Border
 	}
-	bw := 0
-	for _, l := range body {
-		bw = max(bw, lipgloss.Width(l))
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color(bc)).
+		Padding(0, 1).Width(w + 2).Render(strings.Join(lines, "\n"))
+}
+
+// gameDock — где окошко: справа (side) или снизу; размеры с рамкой. full — места нет ни там, ни там.
+func (m *model) gameDock(vh int) (side bool, pw, ph int) {
+	box := m.gameBox()
+	pw, ph = lipgloss.Width(box), lipgloss.Height(box)
+	wide := m.game.mode == gmPlay && m.game.id == "dino"
+	sideOK := m.w-pw-1 >= 40 && ph <= vh
+	botOK := vh-ph >= 5 && pw <= m.w
+	switch {
+	case wide && botOK:
+		return false, pw, ph
+	case sideOK:
+		return true, pw, ph
+	case botOK:
+		return false, pw, ph
 	}
-	for _, l := range body {
-		if gu.mode == gmPlay {
-			lines = append(lines, lipgloss.PlaceHorizontal(iw, lipgloss.Center, lipgloss.PlaceHorizontal(bw, lipgloss.Left, l)))
-		} else {
-			lines = append(lines, l)
-		}
+	return m.w-pw-1 >= 20, pw, ph
+}
+
+// chatW — ширина чата: уже, если игра стоит справа.
+func (m *model) chatW() int {
+	if m.game != nil && m.game.side {
+		return max(20, m.w-m.game.pw-1)
 	}
-	for len(lines) < inner-2 {
-		lines = append(lines, "")
+	return m.w
+}
+
+func (m *model) gameView(h int) string {
+	box := m.gameBox()
+	if m.game.side {
+		left := lipgloss.NewStyle().Width(m.vp.Width).Height(h).MaxHeight(h).Render(m.vp.View())
+		return lipgloss.JoinHorizontal(lipgloss.Top, left, " ", box)
 	}
-	lines = append(lines, m.th.Faint.Render(trunc(hint, iw)), m.claudeLine())
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color(m.th.P.Accent)).
-		Padding(0, 2).Width(m.w - 2).MarginLeft(0).Render(strings.Join(lines, "\n"))
+	return m.vp.View() + "\n" + lipgloss.PlaceHorizontal(m.w, lipgloss.Center, box)
 }

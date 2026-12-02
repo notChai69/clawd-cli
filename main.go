@@ -14,7 +14,7 @@ import (
 	"golang.org/x/term"
 )
 
-var version = "1.0.13"
+var version = "1.0.14"
 
 type opts struct {
 	print, cont, resume, noLogo bool
