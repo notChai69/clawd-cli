@@ -101,12 +101,16 @@ func (c *Conn) loop() {
 		}
 		c.mu.Unlock()
 		c.Events <- Ev{"t": "_conn", "up": false}
+		auth := 0
 		for i := 0; ; i++ {
 			time.Sleep(time.Duration(min(i+1, 5)) * time.Second)
 			nws, err := dial(c.key)
-			if errors.Is(err, ErrAuth) {
-				c.Events <- Ev{"t": "_fatal", "text": err.Error()}
-				return
+			if errors.Is(err, ErrAuth) { // старый прокси отвечал 403 и на перезапуск сервера — не сдаёмся с первого раза
+				if auth++; auth >= 6 {
+					c.Events <- Ev{"t": "_fatal", "text": err.Error()}
+					return
+				}
+				continue
 			}
 			if err == nil {
 				c.mu.Lock()
@@ -168,6 +172,10 @@ func mustConnect() (*Conn, error) {
 		return nil, errors.New("ты ещё не вошёл — запусти: clawd login")
 	}
 	c, err := Connect(a.Token)
+	for i := 0; i < 4 && errors.Is(err, ErrAuth); i++ { // сервер мог перезапускаться — переспросить, прежде чем гнать на вход
+		time.Sleep(2 * time.Second)
+		c, err = Connect(a.Token)
+	}
 	if err != nil {
 		if errors.Is(err, ErrAuth) {
 			return nil, err

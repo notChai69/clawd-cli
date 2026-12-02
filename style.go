@@ -62,9 +62,9 @@ var palettes = map[string]Palette{
 var themeOrder = []string{"clawd", "tokyonight", "rose", "mono"}
 
 type Theme struct {
-	P                                                         Palette
+	P                                                          Palette
 	Accent, Accent2, Mascot, Text, Muted, Faint, Ok, Warn, Err Style
-	Bold, Link, User                                          Style
+	Bold, Link, User                                           Style
 }
 
 type Style = lipgloss.Style

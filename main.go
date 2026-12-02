@@ -14,12 +14,12 @@ import (
 	"golang.org/x/term"
 )
 
-var version = "1.0.11"
+var version = "1.0.12"
 
 type opts struct {
 	print, cont, resume, noLogo bool
-	resumeID, format, prompt   string
-	files                      []string
+	resumeID, format, prompt    string
+	files                       []string
 }
 
 func usage() {
@@ -27,7 +27,9 @@ func usage() {
 	fmt.Println(renderLogo(th))
 	fmt.Println()
 	h := func(s string) { fmt.Println(th.Accent.Bold(true).Render(s)) }
-	c := func(cmd, d string) { fmt.Printf("  %s %s\n", th.Text.Render(fmt.Sprintf("%-30s", cmd)), th.Muted.Render(d)) }
+	c := func(cmd, d string) {
+		fmt.Printf("  %s %s\n", th.Text.Render(fmt.Sprintf("%-30s", cmd)), th.Muted.Render(d))
+	}
 	h("Использование")
 	c("clawd", "интерактивный чат (новый чат)")
 	c(`clawd "вопрос"`, "чат, сразу с первым сообщением")
@@ -356,7 +358,9 @@ func bar(th Theme, pct float64, w int) string {
 
 func usageLines(th Theme, e Ev) []string {
 	var out []string
-	row := func(k, v string) { out = append(out, fmt.Sprintf("  %s %s", th.Muted.Render(fmt.Sprintf("%-10s", k)), v)) }
+	row := func(k, v string) {
+		out = append(out, fmt.Sprintf("  %s %s", th.Muted.Render(fmt.Sprintf("%-10s", k)), v))
+	}
 	row("Движок", e.S("engine")+th.Muted.Render(" · "+e.S("model")))
 	if w := e.F("window"); w > 0 {
 		pct := e.F("ctx") / w * 100

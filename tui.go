@@ -105,7 +105,8 @@ var slashes = []slash{
 	{"usage", "", "контекст и расход чата"},
 	{"limits", "", "лимиты подписки"},
 	{"update", "", "обновить clawd"},
-	{"theme", "[имя]", "сменить тему"},
+	{"theme", "[имя]", "тема — выбор стрелками с предпросмотром"},
+	{"game", "[игра]", "мини-игры и топ игроков — пока Клод работает"},
 	{"copy", "", "скопировать последний ответ"},
 	{"file", "<путь>", "приложить файл к следующему сообщению"},
 	{"status", "", "аккаунт и права"},
@@ -160,6 +161,9 @@ type model struct {
 	inY    int         // строка экрана, где начинается текст поля ввода (для кликов)
 	ask    *askState   // вопрос Клода на экране
 	asks   []*askState // следующие вопросы
+	game   *gameUI     // /game поверх чата
+	recon  bool        // только что переподключились
+	tpick  *themePick  // /theme — выбор темы
 
 	pal     []slash // подсказки команд
 	palIdx  int
@@ -276,6 +280,8 @@ func (m *model) layout() {
 	vh := m.h - inputH - 1 - 1 - 4 // ввод + статус + отступ + шапка
 	if m.ask != nil {
 		vh -= lipgloss.Height(m.askView())
+	} else if m.tpick != nil {
+		vh -= lipgloss.Height(m.themeView())
 	} else if len(m.pal) > 0 {
 		vh -= m.overlayHeight()
 	} else if m.panelOn {
@@ -741,9 +747,15 @@ func (m *model) View() string {
 		return m.pickerView() + "\n" + m.statusBar()
 	}
 	var parts []string
-	parts = append(parts, m.header(), m.vp.View())
+	if m.game != nil {
+		parts = append(parts, m.header(), m.gameView(m.vp.Height))
+	} else {
+		parts = append(parts, m.header(), m.vp.View())
+	}
 	if m.ask != nil {
 		parts = append(parts, m.askView())
+	} else if m.tpick != nil {
+		parts = append(parts, m.themeView())
 	} else if len(m.pal) > 0 {
 		parts = append(parts, m.paletteView())
 	} else if m.panelOn {
@@ -897,30 +909,19 @@ func (m *model) command(line string) tea.Cmd {
 		_ = m.c.Send(map[string]any{"t": "usage"})
 		_ = m.c.Send(map[string]any{"t": "limits"})
 		m.openPanel("Использование", m.usageSecs())
-	case "theme":
-		name := arg
-		if name == "" {
-			cur := m.th.P.Name
-			for i, t := range themeOrder {
-				if t == cur {
-					name = themeOrder[(i+1)%len(themeOrder)]
-				}
-			}
-		}
-		if _, ok := palettes[name]; !ok {
-			m.flash("темы: " + strings.Join(themeOrder, ", "))
+	case "theme", "themes", "тема":
+		if arg == "" {
+			m.openThemes()
 			return nil
 		}
-		c := loadConfig()
-		c.Theme = name
-		_ = saveConfig(c)
-		m.th, m.md = makeTheme(name), nil
-		m.ta.FocusedStyle.Placeholder, m.ta.FocusedStyle.Text = m.th.Faint, m.th.Text
-		m.ta.BlurredStyle = m.ta.FocusedStyle
-		for i := range m.msgs {
-			m.msgs[i].cache = ""
+		if _, ok := palettes[arg]; !ok {
+			m.flash("нет такой темы — /theme без имени откроет выбор")
+			return nil
 		}
-		m.flash("тема " + name)
+		m.applyTheme(arg, true)
+		m.flash("тема " + arg)
+	case "game", "games", "игра", "игры":
+		return m.openGame(arg)
 	case "copy":
 		for i := len(m.msgs) - 1; i >= 0; i-- {
 			if m.msgs[i].Who == "clawd" {
@@ -983,6 +984,13 @@ func (m *model) command(line string) tea.Cmd {
 func (m *model) updatePalette() {
 	v := m.ta.Value()
 	m.pal = nil
+	if strings.HasPrefix(v, "/") && strings.Contains(v, " ") && !strings.Contains(v, "\n") {
+		m.pal = argSuggest(v)
+		if m.palIdx >= len(m.pal) {
+			m.palIdx = 0
+		}
+		return
+	}
 	if !strings.HasPrefix(v, "/") || strings.Contains(v, " ") || strings.Contains(v, "\n") {
 		return
 	}
@@ -1035,6 +1043,11 @@ func (m *model) onEvent(e Ev) tea.Cmd {
 			}
 		}
 	case "state":
+		if m.recon && e.S("s") == "idle" && m.busy { // переподключились, а сервер уже не отвечает (перезапуск) — не висеть в «работает»
+			m.busy, m.live, m.stopping = false, nil, false
+			m.flushQueue()
+		}
+		m.recon = false
 		if e.S("s") == "thinking" && !m.busy {
 			m.busy, m.started = true, time.Now()
 			if m.live == nil {
@@ -1098,6 +1111,11 @@ func (m *model) onEvent(e Ev) tea.Cmd {
 		if m.picker && m.pickIdx >= len(m.chatItems()) {
 			m.pickIdx = 0
 		}
+	case "top":
+		if m.game != nil {
+			m.game.tops[e.S("game")] = e
+		}
+		return nil
 	case "ask":
 		m.startAsk(e)
 	case "ask_end":
@@ -1175,6 +1193,10 @@ func (m *model) onEvent(e Ev) tea.Cmd {
 		}
 		m.live = nil
 	case "done":
+		if m.game != nil {
+			m.game.doneAt = time.Now()
+			m.flash("Клод ответил")
+		}
 		m.busy, m.live, m.frozen = false, nil, ""
 		m.flushQueue()
 	case "info":
@@ -1185,6 +1207,7 @@ func (m *model) onEvent(e Ev) tea.Cmd {
 		m.info("ИИ выключен в ClawdApp — включи кнопку AI в приложении")
 	case "_conn":
 		m.up = e.B("up")
+		m.recon = m.up
 		if m.up {
 			m.info("связь восстановлена")
 			if m.chats != nil && m.chats.S("cur") != "" && !m.fresh {
@@ -1212,6 +1235,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layout()
 		m.refresh()
 		return m, nil
+	case gameTickMsg:
+		return m, m.onGameTick(msg)
 	case tickMsg:
 		m.frame++
 		if m.stopping && time.Since(m.stopAt) > 12*time.Second { // мозг так и не прислал done — не держать очередь вечно
@@ -1296,6 +1321,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd := m.askKey(msg)
 			m.layout()
 			m.refresh()
+			return m, cmd
+		}
+		if m.tpick != nil && !m.picker {
+			return m, m.themeKey(msg)
+		}
+		if m.game != nil && !m.picker {
+			cmd := m.gameKey(msg)
+			m.layout()
 			return m, cmd
 		}
 		if !m.picker && m.taSelKey(msg) {
@@ -1453,9 +1486,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			v := m.ta.Value()
-			if len(m.pal) > 0 && !strings.Contains(v, " ") {
+			if len(m.pal) > 0 && (!strings.Contains(v, " ") || strings.Contains(m.pal[m.palIdx].name, " ")) {
 				s := m.pal[m.palIdx]
-				if s.args != "" {
+				if s.args != "" && !strings.HasPrefix(s.args, "[") { // обязательный аргумент — дописать; необязательный — можно сразу
 					m.ta.SetValue("/" + s.name + " ")
 					m.ta.CursorEnd()
 					m.updatePalette()
