@@ -153,6 +153,9 @@ type model struct {
 	skipH    int       // сколько ответов history пропустить (после своего reset)
 	follow   bool      // держать прокрутку внизу
 
+	ask  *askState   // вопрос Клода на экране
+	asks []*askState // следующие вопросы
+
 	pal     []slash // подсказки команд
 	palIdx  int
 	picker  bool
@@ -271,7 +274,9 @@ func (m *model) layout() {
 	}
 	inputH := m.inputHeight() + 2 + extra
 	vh := m.h - inputH - 1 - 1 - 3 // ввод + статус + отступ + шапка
-	if len(m.pal) > 0 {
+	if m.ask != nil {
+		vh -= lipgloss.Height(m.askView())
+	} else if len(m.pal) > 0 {
 		vh -= m.overlayHeight()
 	} else if m.panelOn {
 		vh -= lipgloss.Height(m.panelView())
@@ -728,7 +733,9 @@ func (m *model) View() string {
 	}
 	var parts []string
 	parts = append(parts, m.header(), m.vp.View())
-	if len(m.pal) > 0 {
+	if m.ask != nil {
+		parts = append(parts, m.askView())
+	} else if len(m.pal) > 0 {
 		parts = append(parts, m.paletteView())
 	} else if m.panelOn {
 		parts = append(parts, m.panelView())
@@ -742,6 +749,12 @@ func (m *model) View() string {
 	}
 	if m.ta.Focused() && !m.busy {
 		bc = m.th.P.Accent
+	}
+	if m.ask != nil { // идёт вопрос: поле живое только на строке «Другое»
+		bc = m.th.P.Faint
+		if m.ask.onOther() {
+			bc = m.th.P.Accent
+		}
 	}
 	inner := m.ta.View()
 	if len(m.files) > 0 {
@@ -1074,6 +1087,10 @@ func (m *model) onEvent(e Ev) tea.Cmd {
 		if m.picker && m.pickIdx >= len(m.chatItems()) {
 			m.pickIdx = 0
 		}
+	case "ask":
+		m.startAsk(e)
+	case "ask_end":
+		m.endAsk(e.S("id"))
 	case "usage":
 		m.usage = e
 		if m.panelOn && m.panelTitle == "Использование" {
@@ -1224,6 +1241,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	case tea.KeyMsg:
 		k := msg.String()
+		if m.ask != nil && !m.picker {
+			cmd := m.askKey(msg)
+			m.layout()
+			m.refresh()
+			return m, cmd
+		}
 		if m.picker {
 			items := m.pickItems()
 			switch k {
