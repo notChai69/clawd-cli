@@ -1063,6 +1063,9 @@ func (m *model) onEvent(e Ev) tea.Cmd {
 	case "_link":
 		m.flash(e.S("text"))
 		return nil
+	case "_linkup":
+		_ = m.c.Send(map[string]any{"t": "pc", "pc": e.S("pc")})
+		return nil
 	case "me":
 		m.me = e
 		if !m.booted {

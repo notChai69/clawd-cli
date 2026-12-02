@@ -7,7 +7,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,20 +33,48 @@ var (
 	linkOnce   sync.Once
 )
 
-// linkID — id этого ПК в ChaiLink (его создаёт ClawdApp). Пусто — не Windows или ClawdApp тут не ставили.
-func linkID() string {
+// linkID — id этого ПК в ChaiLink: от ChaiLink/ClawdApp, если они тут стоят, иначе свой (clawd сам — агент ПК).
+// own=true — свой id: ПК принадлежит тому, кто вошёл в clawd. Пусто — не Windows или выключено CLAWD_NO_LINK.
+func linkID() string { id, _ := linkIDOwn(); return id }
+
+func linkIDOwn() (string, bool) {
 	if runtime.GOOS != "windows" || os.Getenv("CLAWD_NO_LINK") != "" {
-		return ""
+		return "", false
 	}
-	b, err := os.ReadFile(filepath.Join(os.Getenv("LOCALAPPDATA"), "ChaiLink", "id"))
-	if err != nil {
-		return ""
+	la := os.Getenv("LOCALAPPDATA")
+	if b, err := os.ReadFile(filepath.Join(la, "ChaiLink", "id")); err == nil && len(strings.TrimSpace(string(b))) >= 8 {
+		return strings.TrimSpace(string(b)), false
 	}
-	return strings.TrimSpace(string(b))
+	f := filepath.Join(la, "Clawd", "link-id")
+	if b, err := os.ReadFile(f); err == nil && len(strings.TrimSpace(string(b))) >= 8 {
+		return strings.TrimSpace(string(b)), true
+	}
+	r := make([]byte, 16)
+	if _, err := rand.Read(r); err != nil {
+		return "", false
+	}
+	id := hex.EncodeToString(r)
+	_ = os.MkdirAll(filepath.Dir(f), 0o755)
+	if os.WriteFile(f, []byte(id), 0o600) != nil {
+		return "", false
+	}
+	return id, true
 }
 
+// linkProof — sha256 ключа входа: по нему ChaiLink узнаёт, чей это ПК (как у ClawdApp).
+func linkProof() string {
+	a := loadAuth()
+	if a == nil || a.Token == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte(a.Token))
+	return hex.EncodeToString(h[:])
+}
+
+var linkUp func(id string) // ПК на связи — сказать мозгу
+
 func linkRun(url, key string) {
-	id := linkID()
+	id, own := linkIDOwn()
 	if id == "" || url == "" || key == "" {
 		return
 	}
@@ -53,11 +84,11 @@ func linkRun(url, key string) {
 		if err != nil {
 			return
 		}
-		go func() { defer ln.Close(); linkLoop(url, key, id) }()
+		go func() { defer ln.Close(); linkLoop(url, key, id, own) }()
 	})
 }
 
-func linkLoop(url, key, id string) {
+func linkLoop(url, key, id string, own bool) {
 	host, _ := os.Hostname()
 	active := false
 	for i := 0; ; i++ {
@@ -70,8 +101,12 @@ func linkLoop(url, key, id string) {
 				defer wmu.Unlock()
 				_ = ws.WriteJSON(v)
 			}
+			ver := "clawd CLI " + version
+			if !own {
+				ver += " (ClawdApp не на связи)"
+			}
 			send(map[string]any{"type": "hello", "key": key, "id": id, "machine": host, "user": os.Getenv("USERNAME"),
-				"os": "Windows", "admin": false, "version": "clawd CLI " + version + " (ClawdApp не на связи)", "standby": true})
+				"os": "Windows", "admin": false, "version": ver, "standby": !own, "clawd": linkProof()})
 			i = 0
 			for {
 				_, data, err := ws.ReadMessage()
@@ -88,7 +123,14 @@ func linkLoop(url, key, id string) {
 					return
 				case "welcome", "active":
 					if !active && linkNotify != nil {
-						linkNotify("ClawdApp не на связи — Клод работает с компом через clawd")
+						if own {
+							linkNotify("комп на связи — Клод может работать с ним через clawd")
+						} else {
+							linkNotify("ClawdApp не на связи — Клод работает с компом через clawd")
+						}
+					}
+					if !active && linkUp != nil {
+						linkUp(id)
 					}
 					active = true
 				case "reserve":

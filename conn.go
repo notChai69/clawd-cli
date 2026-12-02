@@ -49,6 +49,9 @@ func dial(key string) (*websocket.Conn, error) {
 	q := u.Query()
 	q.Set("role", "cli")
 	q.Set("win", winID) // своё окно — свой Клод на сервере
+	if id := linkID(); id != "" {
+		q.Set("pc", id) // этот ПК в ChaiLink — Клод работает с ним
+	}
 	u.RawQuery = q.Encode()
 	h := http.Header{}
 	h.Set("X-K", key)

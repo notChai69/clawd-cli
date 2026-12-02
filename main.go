@@ -14,7 +14,7 @@ import (
 	"golang.org/x/term"
 )
 
-var version = "1.0.16"
+var version = "1.0.17"
 
 type opts struct {
 	print, cont, resume, noLogo bool
@@ -209,6 +209,7 @@ func main() {
 	m := newModel(c, o)
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	linkNotify = func(t string) { p.Send(evMsg(Ev{"t": "_link", "text": t})) }
+	linkUp = func(id string) { p.Send(evMsg(Ev{"t": "_linkup", "pc": id})) }
 	go func() {
 		for e := range c.Events {
 			p.Send(evMsg(e))
