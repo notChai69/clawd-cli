@@ -14,7 +14,7 @@ import (
 	"golang.org/x/term"
 )
 
-var version = "1.0.12"
+var version = "1.0.13"
 
 type opts struct {
 	print, cont, resume, noLogo bool
@@ -208,6 +208,7 @@ func main() {
 	defer c.Close()
 	m := newModel(c, o)
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	linkNotify = func(t string) { p.Send(evMsg(Ev{"t": "_link", "text": t})) }
 	go func() {
 		for e := range c.Events {
 			p.Send(evMsg(e))

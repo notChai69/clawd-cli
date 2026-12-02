@@ -1019,10 +1019,19 @@ func (m *model) onEvent(e Ev) tea.Cmd {
 		}
 	}
 	switch e.T() {
+	case "linkkey":
+		go linkRun(e.S("url"), e.S("key"))
+		return nil
+	case "_link":
+		m.flash(e.S("text"))
+		return nil
 	case "me":
 		m.me = e
 		if !m.booted {
 			m.booted = true
+			if linkID() != "" {
+				_ = m.c.Send(map[string]any{"t": "linkkey"}) // запасной канал ChaiLink, если ClawdApp не на связи
+			}
 			switch {
 			case m.o.resumeID != "":
 				_ = m.c.Send(map[string]any{"t": "chat_open", "id": m.o.resumeID})
