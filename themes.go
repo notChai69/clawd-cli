@@ -159,6 +159,18 @@ func argSuggest(v string) []slash {
 				out = append(out, slash{"theme " + t, "", themeDesc[t]})
 			}
 		}
+	case "model", "models":
+		for _, o := range modelOpts {
+			k := strings.TrimPrefix(o.id, "claude-")
+			if strings.HasPrefix(k, q) || strings.HasPrefix(strings.ToLower(o.name), q) {
+				out = append(out, slash{"model " + strings.SplitN(k, "-", 2)[0], "", o.name + " — " + o.desc})
+			}
+		}
+		for _, e := range effortOpts[1:] {
+			if strings.HasPrefix(e, q) {
+				out = append(out, slash{"model " + e, "", "глубина: " + effortName[e]})
+			}
+		}
 	case "game", "games":
 		for _, g := range gameList {
 			if strings.HasPrefix(g.id, q) || strings.HasPrefix(strings.ToLower(g.name), q) {

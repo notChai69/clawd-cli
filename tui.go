@@ -105,6 +105,7 @@ var slashes = []slash{
 	{"usage", "", "контекст и расход чата"},
 	{"limits", "", "лимиты подписки"},
 	{"update", "", "обновить clawd"},
+	{"model", "[модель]", "модель и глубина раздумий"},
 	{"theme", "[имя]", "тема — выбор стрелками с предпросмотром"},
 	{"game", "[игра]", "мини-игры и топ игроков — пока Клод работает"},
 	{"copy", "", "скопировать последний ответ"},
@@ -164,6 +165,7 @@ type model struct {
 	game   *gameUI     // /game поверх чата
 	recon  bool        // только что переподключились
 	tpick  *themePick  // /theme — выбор темы
+	mpick  *modelPick  // /model
 
 	pal     []slash // подсказки команд
 	palIdx  int
@@ -282,6 +284,8 @@ func (m *model) layout() {
 		vh -= lipgloss.Height(m.askView())
 	} else if m.tpick != nil {
 		vh -= lipgloss.Height(m.themeView())
+	} else if m.mpick != nil {
+		vh -= lipgloss.Height(m.modelView())
 	} else if len(m.pal) > 0 {
 		vh -= m.overlayHeight()
 	} else if m.panelOn {
@@ -785,6 +789,8 @@ func (m *model) View() string {
 		parts = append(parts, m.askView())
 	} else if m.tpick != nil {
 		parts = append(parts, m.themeView())
+	} else if m.mpick != nil {
+		parts = append(parts, m.modelView())
 	} else if len(m.pal) > 0 {
 		parts = append(parts, m.paletteView())
 	} else if m.panelOn {
@@ -951,6 +957,9 @@ func (m *model) command(line string) tea.Cmd {
 		m.flash("тема " + arg)
 	case "game", "games", "игра", "игры":
 		return m.openGame(arg)
+	case "model", "models", "модель", "effort":
+		_ = m.c.Send(map[string]any{"t": "usage"})
+		m.openModels(arg)
 	case "copy":
 		for i := len(m.msgs) - 1; i >= 0; i-- {
 			if m.msgs[i].Who == "clawd" {
@@ -1363,6 +1372,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.tpick != nil && !m.picker {
 			return m, m.themeKey(msg)
+		}
+		if m.mpick != nil && !m.picker {
+			return m, m.modelKey(msg)
 		}
 		if m.game != nil && m.game.typing && k == "tab" && len(m.pal) == 0 && !m.picker { // обратно к игре
 			m.game.typing = false
