@@ -14,7 +14,7 @@ import (
 	"golang.org/x/term"
 )
 
-var version = "1.0.17"
+var version = "1.0.18"
 
 type opts struct {
 	print, cont, resume, noLogo bool
@@ -36,6 +36,7 @@ func usage() {
 	c(`clawd -p "вопрос"`, "ответить и выйти (можно через | stdin)")
 	c("clawd -c, --continue", "продолжить текущий чат")
 	c("clawd -r, --resume [id]", "выбрать чат из списка / открыть по id")
+	c("--dangerously-skip-permissions", "Клод действует без вопросов «разрешить?» (только это окно)")
 	fmt.Println()
 	h("Команды")
 	c("login", "войти через Telegram-бота")
@@ -168,6 +169,8 @@ func main() {
 			_ = saveConfig(c)
 		case a == "--no-logo":
 			o.noLogo = true
+		case a == "--dangerously-skip-permissions" || a == "--yolo":
+			skipPerms = true
 		case a == "--":
 			rest = append(rest, args[i+1:]...)
 			i = len(args)

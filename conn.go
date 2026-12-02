@@ -39,6 +39,8 @@ var winID = func() string {
 	return hex.EncodeToString(b)
 }()
 
+var skipPerms bool // --dangerously-skip-permissions
+
 var ErrAuth = errors.New("ключ не принят — войди заново: clawd login")
 
 func dial(key string) (*websocket.Conn, error) {
@@ -49,6 +51,9 @@ func dial(key string) (*websocket.Conn, error) {
 	q := u.Query()
 	q.Set("role", "cli")
 	q.Set("win", winID) // своё окно — свой Клод на сервере
+	if skipPerms {
+		q.Set("yolo", "1")
+	}
 	if id := linkID(); id != "" {
 		q.Set("pc", id) // этот ПК в ChaiLink — Клод работает с ним
 	}

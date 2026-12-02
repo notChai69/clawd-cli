@@ -646,6 +646,9 @@ func (m *model) chatTitle() string {
 func (m *model) statusBar() string {
 	pill := lipgloss.NewStyle().Background(lipgloss.Color(m.th.P.Accent)).Foreground(lipgloss.Color("#111111")).Bold(true).Padding(0, 1).Render("CLAWD")
 	left := pill + " " + m.th.Text.Render(trunc(m.chatTitle(), max(10, m.w/3)))
+	if skipPerms && !m.me.B("owner") {
+		left += " " + m.th.Warn.Render("⚡ без вопросов")
+	}
 	var right []string
 	if m.usage != nil {
 		model := m.usage.S("model")
