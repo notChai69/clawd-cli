@@ -165,7 +165,8 @@ type obst struct {
 type dino struct {
 	W, H, ground int
 	y, vy        float64
-	duck, dead   bool
+	duckT, buf   int // сколько тиков ещё сидим; буфер прыжка
+	dead         bool
 	obs          []obst
 	t, sc        int
 	vx           float64
@@ -174,58 +175,65 @@ type dino struct {
 	stars        []pt
 }
 
+const (
+	dinoJump = 2.55 // скорость отрыва
+	dinoGrav = 0.30
+	dinoX    = 4
+)
+
 func newDino() *dino {
-	g := &dino{W: 72, H: 22, ground: 18, vx: 1, next: 40}
+	g := &dino{W: 60, H: 16, ground: 13, vx: 0.9, next: 30}
 	g.y = float64(g.ground)
-	for i := 0; i < 6; i++ {
-		g.stars = append(g.stars, pt{rand.Intn(g.W), rand.Intn(8)})
+	for i := 0; i < 5; i++ {
+		g.stars = append(g.stars, pt{rand.Intn(g.W), rand.Intn(5)})
 	}
 	return g
 }
 
 var dinoRun = [][]string{{
-	"    ####",
-	"    #o##",
-	"    ####",
-	"#   ### ",
-	"## #####",
-	"######  ",
-	" ####   ",
-	" #  #   ",
+	"   ####",
+	"   #o##",
+	"#  ### ",
+	"###### ",
+	" ####  ",
+	" #  #  ",
 }, {
-	"    ####",
-	"    #o##",
-	"    ####",
-	"#   ### ",
-	"## #####",
-	"######  ",
-	" ####   ",
-	"  ## #  ",
+	"   ####",
+	"   #o##",
+	"#  ### ",
+	"###### ",
+	" ####  ",
+	"  ## # ",
 }}
 
 var dinoDuck = []string{
-	"         ####",
-	"#  ######o###",
-	"###########  ",
-	" ########    ",
-	"  #  #       ",
+	"      ###",
+	"#######o#",
+	" #  #    ",
 }
 
 var birdFr = [][]string{{
-	"  #   ",
-	" ###  ",
-	"######",
+	" #   ",
+	"#####",
 }, {
-	"######",
-	" ###  ",
-	"  #   ",
+	"#####",
+	" #   ",
 }}
 
+func (g *dino) onGround() bool { return g.y >= float64(g.ground) && g.vy >= 0 }
+func (g *dino) ducking() bool  { return g.duckT > 0 && g.onGround() }
+
+// хитбокс чуть меньше картинки — честнее ощущается
 func (g *dino) box() (x, y, w, h int) {
-	if g.duck && g.y >= float64(g.ground) {
-		return 4, g.ground - 5, 12, 5
+	if g.ducking() {
+		return dinoX + 1, g.ground - 2, 7, 2
 	}
-	return 5, int(g.y) - 8, 7, 8
+	return dinoX + 1, int(g.y) - 5, 5, 5
+}
+
+func (g *dino) jump() {
+	g.vy, g.buf, g.duckT = -dinoJump, 0, 0
+	g.y -= 0.01
 }
 
 func (g *dino) step() {
@@ -233,21 +241,22 @@ func (g *dino) step() {
 		return
 	}
 	g.t++
-	g.sc = g.t / 2
-	g.vx = 1 + float64(g.t)/1500
-	if g.vx > 2.6 {
-		g.vx = 2.6
+	g.sc = g.t / 3
+	g.vx = min(0.9+float64(g.t)/2400, 2.0)
+	if g.duckT > 0 {
+		g.duckT--
 	}
-	// прыжок
-	if g.y < float64(g.ground) || g.vy < 0 {
-		grav := 0.32
-		if g.duck {
-			grav = 0.9 // вниз в прыжке — быстрее приземлиться
-		}
-		g.vy += grav
+	if !g.onGround() {
+		g.vy += dinoGrav
 		g.y += g.vy
 		if g.y >= float64(g.ground) {
 			g.y, g.vy = float64(g.ground), 0
+		}
+	}
+	if g.buf > 0 {
+		g.buf--
+		if g.onGround() {
+			g.jump()
 		}
 	}
 	// препятствия
@@ -262,29 +271,33 @@ func (g *dino) step() {
 	}
 	g.next -= mv
 	if g.next <= 0 {
-		if g.t > 400 && rand.Intn(4) == 0 {
-			hy := []int{g.ground - 4, g.ground - 10, g.ground - 15}[rand.Intn(3)]
-			g.obs = append(g.obs, obst{x: g.W, y: hy, w: 6, h: 3, bird: true})
+		if g.t > 450 && rand.Intn(4) == 0 {
+			hy := []int{g.ground - 3, g.ground - 6}[rand.Intn(2)] // низко — прыгать, высоко — пригнуться
+			g.obs = append(g.obs, obst{x: g.W, y: hy, w: 5, h: 2, bird: true})
 		} else {
-			w, h := 2+rand.Intn(2), 4+rand.Intn(4)
-			if rand.Intn(3) == 0 {
-				w += 3 + rand.Intn(3) // кучка
+			w, h := 2, 3+rand.Intn(3)
+			if rand.Intn(4) == 0 {
+				w, h = 3+rand.Intn(2), 3 // кучка — ниже
 			}
 			g.obs = append(g.obs, obst{x: g.W, y: g.ground - h, w: w, h: h})
 		}
-		g.next = 26 + rand.Intn(30) + int(g.vx*8)
+		air := 2 * dinoJump / dinoGrav * g.vx // сколько пролетаем за прыжок
+		g.next = int(air) + 6 + rand.Intn(int(air)+14)
 	}
-	for i := range g.stars {
-		if g.t%6 == 0 {
-			g.stars[i].x--
-			if g.stars[i].x < 0 {
-				g.stars[i] = pt{g.W - 1, rand.Intn(8)}
+	if g.t%8 == 0 {
+		for i := range g.stars {
+			if g.stars[i].x--; g.stars[i].x < 0 {
+				g.stars[i] = pt{g.W - 1, rand.Intn(5)}
 			}
 		}
 	}
 	x, y, w, h := g.box()
 	for _, o := range g.obs {
-		if x+1 < o.x+o.w && x+w-1 > o.x && y+1 < o.y+o.h && y+h > o.y {
+		ox, ow := o.x, o.w
+		if o.bird {
+			ox, ow = o.x+1, o.w-2
+		}
+		if x < ox+ow && x+w > ox && y < o.y+o.h && y+h > o.y {
 			g.dead = true
 		}
 	}
@@ -292,13 +305,19 @@ func (g *dino) step() {
 
 func (g *dino) key(k string) {
 	switch dirKey(k) {
-	case "up", "space":
-		g.duck = false
-		if g.y >= float64(g.ground) {
-			g.vy = -2.75
+	case "up", "space", "enter":
+		if g.onGround() {
+			g.jump() // сразу, не ждём тика
+		} else {
+			g.buf = 5 // нажал чуть раньше — прыгнет при касании
 		}
 	case "down":
-		g.duck = !g.duck || g.y < float64(g.ground)
+		if g.onGround() {
+			g.duckT = 16 // ~0.5 с; автоповтор клавиши продлевает
+		} else {
+			g.vy = max(g.vy, 2.2) // в воздухе — камнем вниз
+			g.duckT = 6
+		}
 	}
 }
 
@@ -310,11 +329,8 @@ func (g *dino) view(th Theme) []string {
 	}
 	for x := 0; x < g.W; x++ {
 		c.set(x, g.ground, rgb(th.P.Muted))
-		if (x+g.t)%7 == 0 {
+		if (x+int(float64(g.t)*g.vx))%9 == 0 {
 			c.set(x, g.ground+2, rgb(th.P.Faint))
-		}
-		if (x*3+g.t)%11 == 0 {
-			c.set(x, g.ground+1, rgb(th.P.Faint))
 		}
 	}
 	green := rgb(th.P.Ok)
@@ -324,25 +340,23 @@ func (g *dino) view(th Theme) []string {
 			continue
 		}
 		c.rect(o.x, o.y, o.w, o.h, green)
-		if o.h > 5 && o.w <= 3 {
-			c.set(o.x-1, o.y+2, green)
+		if o.w == 2 && o.h >= 4 {
 			c.set(o.x-1, o.y+1, green)
-			c.set(o.x+o.w, o.y+3, green)
-			c.set(o.x+o.w, o.y+2, green)
+			c.set(o.x+2, o.y+2, green)
 		}
 	}
 	col := rgb(th.P.Accent)
 	if g.dead {
 		col = rgb(th.P.Err)
 	}
-	if g.duck && g.y >= float64(g.ground) {
-		c.sprite(3, g.ground-5, dinoDuck, col, bg)
+	if g.ducking() {
+		c.sprite(dinoX, g.ground-3, dinoDuck, col, bg)
 	} else {
 		fr := dinoRun[(g.t/4)%2]
-		if g.y < float64(g.ground) {
+		if !g.onGround() {
 			fr = dinoRun[0]
 		}
-		c.sprite(4, int(g.y)-8, fr, col, bg)
+		c.sprite(dinoX, int(g.y)-6, fr, col, bg)
 	}
 	return c.render(bg)
 }
@@ -351,7 +365,7 @@ func (g *dino) score() int           { return g.sc }
 func (g *dino) over() bool           { return g.dead }
 func (g *dino) speed() time.Duration { return 33 * time.Millisecond }
 func (g *dino) hint() string {
-	return "пробел/↑ — прыжок · ↓ — пригнуться"
+	return "пробел/↑ — прыжок · ↓ — присесть"
 }
 
 // ---------- Птичка ----------
