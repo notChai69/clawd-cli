@@ -266,6 +266,11 @@ type Model struct {
 	// vertically such that we can maintain the same navigating position.
 	lastCharOffset int
 
+	// выделение (clawd): якорь и флаг; второй конец — курсор
+	selOn          bool
+	selRow, selCol int
+	SelStyle       lipgloss.Style
+
 	// viewport is the vertically-scrollable viewport of the multi-line text
 	// input.
 	viewport *viewport.Model
@@ -588,6 +593,7 @@ func (m *Model) Blur() {
 
 // Reset sets the input to its default state with no input.
 func (m *Model) Reset() {
+	m.selOn = false
 	startCap := m.MaxHeight
 	if startCap <= 0 {
 		startCap = defaultMaxHeight
@@ -1158,7 +1164,9 @@ func (m Model) View() string {
 				wrappedLine = []rune(strings.TrimSuffix(string(wrappedLine), " "))
 				padding -= m.width - strwidth
 			}
-			if m.row == l && lineInfo.RowOffset == wl {
+			if m.selOn {
+				s.WriteString(m.selRender(l, wl, wrappedLines, wrappedLine, style))
+			} else if m.row == l && lineInfo.RowOffset == wl {
 				s.WriteString(style.Render(string(wrappedLine[:lineInfo.ColumnOffset])))
 				if m.col >= len(line) && lineInfo.CharOffset >= m.width {
 					m.Cursor.SetChar(" ")
@@ -1537,4 +1545,108 @@ func (m *Model) ClickAt(x, y int) {
 		target -= len(g)
 	}
 	m.moveToEnd()
+}
+
+// --- выделение текста (clawd) ---
+
+func (m Model) selRange() (r0, c0, r1, c1 int) {
+	r0, c0, r1, c1 = m.selRow, m.selCol, m.row, m.col
+	if r1 < r0 || (r1 == r0 && c1 < c0) {
+		r0, c0, r1, c1 = r1, c1, r0, c0
+	}
+	return
+}
+
+func (m Model) selRender(l, wl int, wrapped [][]rune, line []rune, style lipgloss.Style) string {
+	start := 0
+	for j := 0; j < wl; j++ {
+		start += len(wrapped[j])
+	}
+	r0, c0, r1, c1 := m.selRange()
+	in := func(c int) bool {
+		if l < r0 || l > r1 {
+			return false
+		}
+		if l == r0 && c < c0 {
+			return false
+		}
+		if l == r1 && c >= c1 {
+			return false
+		}
+		return true
+	}
+	var b strings.Builder
+	k := 0
+	for k < len(line) {
+		sel := in(start + k)
+		j := k
+		for j < len(line) && in(start+j) == sel {
+			j++
+		}
+		if sel {
+			b.WriteString(m.SelStyle.Render(string(line[k:j])))
+		} else {
+			b.WriteString(style.Render(string(line[k:j])))
+		}
+		k = j
+	}
+	return b.String()
+}
+
+// SelStart — якорь выделения в позиции курсора.
+func (m *Model) SelStart() { m.selRow, m.selCol, m.selOn = m.row, m.col, false }
+
+// SelDragTo — тянем мышью: курсор в (x, y), между якорем и курсором — выделено.
+func (m *Model) SelDragTo(x, y int) {
+	if y < 0 {
+		m.CursorUp()
+		y = 0
+	} else if y >= m.viewport.Height {
+		m.CursorDown()
+		y = m.viewport.Height - 1
+	}
+	m.ClickAt(x, y)
+	m.selOn = m.row != m.selRow || m.col != m.selCol
+}
+
+func (m Model) HasSel() bool { return m.selOn }
+func (m *Model) ClearSel()   { m.selOn = false }
+
+// SelectAll — выделить весь текст.
+func (m *Model) SelectAll() {
+	m.selRow, m.selCol = 0, 0
+	m.row = len(m.value) - 1
+	m.col = len(m.value[m.row])
+	m.selOn = m.Length() > 0
+}
+
+func (m Model) SelText() string {
+	if !m.selOn {
+		return ""
+	}
+	r0, c0, r1, c1 := m.selRange()
+	if r0 == r1 {
+		return string(m.value[r0][c0:c1])
+	}
+	parts := []string{string(m.value[r0][c0:])}
+	for r := r0 + 1; r < r1; r++ {
+		parts = append(parts, string(m.value[r]))
+	}
+	parts = append(parts, string(m.value[r1][:c1]))
+	return strings.Join(parts, "\n")
+}
+
+// DeleteSel — удалить выделенное, курсор на его место.
+func (m *Model) DeleteSel() {
+	if !m.selOn {
+		return
+	}
+	r0, c0, r1, c1 := m.selRange()
+	merged := append(append([]rune{}, m.value[r0][:c0]...), m.value[r1][c1:]...)
+	nv := append([][]rune{}, m.value[:r0]...)
+	nv = append(nv, merged)
+	nv = append(nv, m.value[r1+1:]...)
+	m.value = nv
+	m.row, m.col, m.selOn = r0, c0, false
+	m.repositionView()
 }

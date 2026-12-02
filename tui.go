@@ -155,6 +155,7 @@ type model struct {
 	follow   bool      // держать прокрутку внизу
 
 	sel    selState    // выделение мышью
+	inDrag bool        // тянем выделение внутри поля ввода
 	screen string      // последний кадр (для копирования выделенного)
 	inY    int         // строка экрана, где начинается текст поля ввода (для кликов)
 	ask    *askState   // вопрос Клода на экране
@@ -183,6 +184,7 @@ func newModel(c *Conn, o opts) *model {
 	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
 	ta.FocusedStyle.Placeholder = th.Faint
 	ta.FocusedStyle.Text = th.Text
+	ta.SelStyle = lipgloss.NewStyle().Background(lipgloss.Color(th.P.Accent)).Foreground(lipgloss.Color(th.P.Panel))
 	ta.BlurredStyle = ta.FocusedStyle
 	ta.KeyMap.InsertNewline.SetKeys("alt+enter", "ctrl+j", "shift+enter")
 	ta.Focus()
@@ -1244,16 +1246,34 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refresh()
 		return m, cmd
 	case tea.MouseMsg:
-		if m.mouseSel(msg) {
+		r := msg.Y - m.inY
+		if m.inDrag { // выделяем текст в поле ввода — только его, не экран
+			switch msg.Action {
+			case tea.MouseActionMotion:
+				m.ta.SelDragTo(msg.X-3, r)
+			case tea.MouseActionRelease:
+				m.inDrag = false
+				if m.ta.HasSel() {
+					copyText(m.ta.SelText())
+					m.flash("скопировал — Del удалит, печать заменит")
+				}
+			}
+			return m, nil
+		}
+		inInput := r >= 0 && r < m.ta.Height() && m.ask == nil && !m.picker
+		if !inInput && m.mouseSel(msg) {
 			return m, nil
 		}
 		if msg.Action == tea.MouseActionPress {
 			m.sel.on = false
+			m.ta.ClearSel()
 		}
-		if r := msg.Y - m.inY; r >= 0 && r < m.ta.Height() && m.ask == nil && !m.picker {
+		if inInput {
 			switch {
 			case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft:
 				m.ta.ClickAt(msg.X-3, r)
+				m.ta.SelStart()
+				m.inDrag = true
 			case msg.Button == tea.MouseButtonWheelUp:
 				for i := 0; i < 3; i++ {
 					m.ta.CursorUp()
@@ -1277,6 +1297,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.layout()
 			m.refresh()
 			return m, cmd
+		}
+		if !m.picker && m.taSelKey(msg) {
+			m.updatePalette()
+			m.layout()
+			return m, nil
 		}
 		if m.picker {
 			items := m.pickItems()

@@ -58,9 +58,7 @@ func (m *model) mouseSel(msg tea.MouseMsg) bool {
 		if m.sel.on {
 			m.sel.x1, m.sel.y1 = msg.X, msg.Y
 			if t := m.selText(); t != "" {
-				if err := clipboard.WriteAll(t); err != nil { // нет системного буфера (ssh, Linux без xclip) — через терминал, OSC 52
-					fmt.Fprint(os.Stdout, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(t))+"\x07")
-				}
+				copyText(t)
 				m.flash("скопировал выделенное")
 			}
 			return true
@@ -106,4 +104,44 @@ func (m *model) paintSel(view string) string {
 		lines[y] = ansi.Truncate(l, a, "") + "\x1b[0m" + hl.Render(ansi.Strip(ansi.Cut(l, a, b))) + ansi.TruncateLeft(l, b, "")
 	}
 	return strings.Join(lines, "\n")
+}
+
+func copyText(t string) {
+	if err := clipboard.WriteAll(t); err != nil { // нет системного буфера (ssh, Linux без xclip) — через терминал, OSC 52
+		fmt.Fprint(os.Stdout, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(t))+"\x07")
+	}
+}
+
+// taSelKey — клавиши при выделенном тексте в поле: Del/Backspace удаляют, печать заменяет, Ctrl+C копирует. true — съели клавишу.
+func (m *model) taSelKey(msg tea.KeyMsg) bool {
+	k := msg.String()
+	if k == "ctrl+a" && m.ta.Value() != "" {
+		m.ta.SelectAll()
+		return true
+	}
+	if !m.ta.HasSel() {
+		return false
+	}
+	switch k {
+	case "backspace", "delete", "ctrl+h", "ctrl+x":
+		if k == "ctrl+x" {
+			copyText(m.ta.SelText())
+		}
+		m.ta.DeleteSel()
+		return true
+	case "ctrl+c":
+		copyText(m.ta.SelText())
+		m.ta.ClearSel()
+		m.flash("скопировал")
+		return true
+	case "esc":
+		m.ta.ClearSel()
+		return true
+	}
+	if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace || k == "ctrl+v" || msg.Paste {
+		m.ta.DeleteSel() // печать поверх выделенного — заменяет его
+	} else {
+		m.ta.ClearSel()
+	}
+	return false
 }
