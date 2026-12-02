@@ -1,0 +1,6 @@
+/clawd
+/clawd.exe
+/dist/
+*.bak-*
+*.new
+*.old*
