@@ -92,9 +92,9 @@ var mascot = []string{
 }
 
 var wordmark = []string{
-	"▄▀▀▀ █    ▄▀▀▄ █ ▄ █ █▀▀▄",
-	"▀▄▄▄ █▄▄▄ █▀▀█ ▀▄▀▄▀ █▄▄▀",
-	"",
+	"▄▀▀▀▀ █     ▄▀▀▀▄ █   █ █▀▀▀▄",
+	"█     █     █▄▄▄█ █ █ █ █   █",
+	"▀▄▄▄▄ █▄▄▄▄ █   █ ▀▄▀▄▀ █▄▄▄▀",
 }
 
 // gradient — надпись переливом от a к b по столбцам.
@@ -127,7 +127,7 @@ func renderLogo(th Theme) string {
 	for i := range mascot {
 		b.WriteString("  " + th.Mascot.Render(mascot[i]) + "  " + gradient(wordmark[i], th.P.Accent, th.P.Accent2, true))
 		if i == 2 {
-			b.WriteString(th.Muted.Render("терминал для нашей экосистемы · v" + version))
+			b.WriteString("   " + th.Muted.Render("терминал для нашей экосистемы · v"+version))
 		}
 		if i < len(mascot)-1 {
 			b.WriteString("\n")

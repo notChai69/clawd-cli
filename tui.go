@@ -10,13 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"clawd/textarea"
 	"github.com/atotto/clipboard"
-	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type evMsg Ev
@@ -153,8 +154,11 @@ type model struct {
 	skipH    int       // сколько ответов history пропустить (после своего reset)
 	follow   bool      // держать прокрутку внизу
 
-	ask  *askState   // вопрос Клода на экране
-	asks []*askState // следующие вопросы
+	sel    selState    // выделение мышью
+	screen string      // последний кадр (для копирования выделенного)
+	inY    int         // строка экрана, где начинается текст поля ввода (для кликов)
+	ask    *askState   // вопрос Клода на экране
+	asks   []*askState // следующие вопросы
 
 	pal     []slash // подсказки команд
 	palIdx  int
@@ -175,7 +179,7 @@ func newModel(c *Conn, o opts) *model {
 	ta.Prompt = ""
 	ta.CharLimit = 0
 	ta.SetHeight(1)
-	ta.MaxHeight = 10
+	ta.MaxHeight = 12
 	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
 	ta.FocusedStyle.Placeholder = th.Faint
 	ta.FocusedStyle.Text = th.Text
@@ -255,25 +259,19 @@ func stripANSI(s string) string { return ansiRe.ReplaceAllString(s, "") }
 // --- layout ---
 
 func (m *model) inputHeight() int {
-	n := m.ta.LineCount()
-	if n < 1 {
-		n = 1
-	}
-	if n > 10 {
-		n = 10
-	}
-	return n
+	return min(m.ta.VisualLines(), max(3, min(12, m.h/3))) // дальше поле листается внутри
 }
 
 func (m *model) layout() {
 	m.ta.SetWidth(max(10, m.w-6))
 	m.ta.SetHeight(m.inputHeight())
+	m.ta.Fit()
 	extra := 0
 	if len(m.files) > 0 {
 		extra = 1
 	}
 	inputH := m.inputHeight() + 2 + extra
-	vh := m.h - inputH - 1 - 1 - 3 // ввод + статус + отступ + шапка
+	vh := m.h - inputH - 1 - 1 - 4 // ввод + статус + отступ + шапка
 	if m.ask != nil {
 		vh -= lipgloss.Height(m.askView())
 	} else if len(m.pal) > 0 {
@@ -498,8 +496,10 @@ func (m *model) liveView() string {
 
 // header — шапка, закреплена сверху.
 func (m *model) header() string {
-	l1 := " " + m.th.Mascot.Render(mascot[0]) + "  " + gradient(wordmark[0], m.th.P.Accent, m.th.P.Accent2, true)
-	l2 := " " + m.th.Mascot.Render(mascot[1]) + "  " + gradient(wordmark[1], m.th.P.Accent, m.th.P.Accent2, true)
+	var ls [3]string
+	for i := range ls {
+		ls[i] = "  " + m.th.Mascot.Render(mascot[i]) + "   " + gradient(wordmark[i], m.th.P.Accent, m.th.P.Accent2, true)
+	}
 	r1 := m.th.Bold.Render(trunc(m.chatTitle(), max(10, m.w-50)))
 	var r2 []string
 	if m.usage != nil && m.usage.S("model") != "" {
@@ -518,10 +518,17 @@ func (m *model) header() string {
 		rr2 = m.th.Warn.Render("↑ "+m.newVer.Version+" /update") + m.th.Muted.Render(" · ") + rr2
 	}
 	pad := func(l, r string) string {
+		if av := m.w - lipgloss.Width(l) - 3; lipgloss.Width(r) > av {
+			r = ansi.Truncate(r, max(0, av), "")
+		}
 		return l + strings.Repeat(" ", max(1, m.w-lipgloss.Width(l)-lipgloss.Width(r)-2)) + r
 	}
 	sep := m.th.Faint.Render(" " + strings.Repeat("─", max(1, m.w-2)))
-	return pad(l1, r1) + "\n" + pad(l2, rr2) + "\n" + sep
+	r3 := m.th.Faint.Render("нет связи…")
+	if m.up {
+		r3 = m.th.Faint.Render("/ — команды · esc — стоп")
+	}
+	return pad(ls[0], r1) + "\n" + pad(ls[1], rr2) + "\n" + pad(ls[2], r3) + "\n" + sep
 }
 
 func hasFull(me Ev) bool {
@@ -764,9 +771,11 @@ func (m *model) View() string {
 		}
 		inner = m.th.Accent2.Render(strings.Join(fs, "  ")) + "\n" + inner
 	}
+	m.inY = lipgloss.Height(strings.Join(parts, "\n")) + 1 + len(strings.Split(inner, "\n")) - m.ta.Height()
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color(bc)).Padding(0, 1).Width(m.w - 4).MarginLeft(1).Render(inner)
 	parts = append(parts, box, m.statusBar())
-	return strings.Join(parts, "\n")
+	m.screen = strings.Join(parts, "\n")
+	return m.paintSel(m.screen)
 }
 
 // --- действия ---
@@ -1235,12 +1244,34 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refresh()
 		return m, cmd
 	case tea.MouseMsg:
+		if m.mouseSel(msg) {
+			return m, nil
+		}
+		if msg.Action == tea.MouseActionPress {
+			m.sel.on = false
+		}
+		if r := msg.Y - m.inY; r >= 0 && r < m.ta.Height() && m.ask == nil && !m.picker {
+			switch {
+			case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft:
+				m.ta.ClickAt(msg.X-3, r)
+			case msg.Button == tea.MouseButtonWheelUp:
+				for i := 0; i < 3; i++ {
+					m.ta.CursorUp()
+				}
+			case msg.Button == tea.MouseButtonWheelDown:
+				for i := 0; i < 3; i++ {
+					m.ta.CursorDown()
+				}
+			}
+			return m, nil
+		}
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
 		m.follow = m.vp.AtBottom()
 		return m, cmd
 	case tea.KeyMsg:
 		k := msg.String()
+		m.sel.on = false
 		if m.ask != nil && !m.picker {
 			cmd := m.askKey(msg)
 			m.layout()
