@@ -79,12 +79,18 @@ func linkRun(url, key string) {
 		return
 	}
 	linkOnce.Do(func() {
-		// одно окно clawd на ПК держит запасной канал, остальные — нет
-		ln, err := net.Listen("tcp", "127.0.0.1:47619")
-		if err != nil {
-			return
-		}
-		go func() { defer ln.Close(); linkLoop(url, key, id, own) }()
+		// одно окно clawd на ПК держит канал к компу, остальные ждут: закроют то окно — следующее подхватит за пару секунд
+		go func() {
+			for {
+				ln, err := net.Listen("tcp", "127.0.0.1:47619")
+				if err == nil {
+					defer ln.Close()
+					linkLoop(url, key, id, own)
+					return
+				}
+				time.Sleep(3 * time.Second)
+			}
+		}()
 	})
 }
 
