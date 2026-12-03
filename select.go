@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 
+	"time"
+
 	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -60,6 +62,7 @@ func (m *model) mouseSel(msg tea.MouseMsg) bool {
 			if t := m.selText(); t != "" {
 				copyText(t)
 				m.flash("скопировал выделенное")
+				m.selAt = time.Now()
 			}
 			return true
 		}
@@ -142,6 +145,16 @@ func (m *model) taSelKey(msg tea.KeyMsg) bool {
 		m.ta.DeleteSel() // печать поверх выделенного — заменяет его
 	} else {
 		m.ta.ClearSel()
+	}
+	return false
+}
+
+// printable — в «буквах» есть хоть один печатный символ (не пустое событие от модификатора).
+func printable(r []rune) bool {
+	for _, c := range r {
+		if c >= 0x20 && c != 0x7f {
+			return true
+		}
 	}
 	return false
 }

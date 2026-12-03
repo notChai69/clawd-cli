@@ -178,6 +178,7 @@ type model struct {
 	undo    []undoSnap
 	redo    []undoSnap
 	undoT   time.Time
+	selAt   time.Time // когда последний раз выделяли мышью (Ctrl+C сразу после — копировать)
 	toast   string
 	toastAt time.Time
 }
@@ -430,7 +431,7 @@ func (m *model) timeline(x *Msg, live bool) string {
 		}
 		md := m.markdown(p.S, m.bodyW())
 		if live && last {
-			md = trailRe.ReplaceAllString(md, "\x1b[0m") + " " + m.th.Accent.Render("▍")
+			md = trailRe.ReplaceAllString(md, "\x1b[0m") + " " + m.th.Accent.Render("▌")
 		}
 		out = append(out, md)
 	}
@@ -734,7 +735,7 @@ func (m *model) pickerView() string {
 		m.th.Faint.Render(fmt.Sprintf("   чатов терминала: %d", all)), "")
 	q := m.th.Faint.Render("начни печатать для поиска…")
 	if m.pickQ != "" {
-		q = m.th.Text.Render(m.pickQ) + m.th.Accent.Render("▍")
+		q = m.th.Text.Render(m.pickQ) + m.th.Accent.Render("▌")
 	}
 	b = append(b, "  "+m.th.Accent.Render("⌕ ")+q, "")
 	listH := max(3, m.h-len(b)-4)
@@ -1340,6 +1341,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.ta.HasSel() {
 					copyText(m.ta.SelText())
 					m.flash("скопировал — Del удалит, печать заменит")
+					m.selAt = time.Now()
 				}
 			}
 			return m, nil
@@ -1375,6 +1377,22 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	case tea.KeyMsg:
 		k := msg.String()
+		if msg.Type == tea.KeyRunes && !printable(msg.Runes) {
+			return m, nil // одиночный Ctrl/Shift/Alt в Windows-консоли приходит пустой «буквой» — не печать
+		}
+		if k == "ctrl+c" && (m.sel.on || time.Since(m.selAt) < 5*time.Second) {
+			// Ctrl+C сразу после выделения мышью — это «копировать», а не стереть/остановить
+			if m.sel.on {
+				if t := m.selText(); t != "" {
+					copyText(t)
+				}
+			}
+			m.sel.on = false
+			m.selAt = time.Time{}
+			m.flash("скопировал")
+			m.refresh()
+			return m, nil
+		}
 		m.sel.on = false
 		if m.ask == nil && m.tpick == nil {
 			switch k {
