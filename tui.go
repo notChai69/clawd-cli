@@ -234,6 +234,9 @@ func (m *model) renderer(w int) *glamour.TermRenderer {
 	cfg.Code.Color = sp(p.Code)
 	cfg.Code.BackgroundColor = sp(p.Border)
 	cfg.Strong.Color = sp(p.Text)
+	noItalic := false
+	cfg.Emph.Italic = &noItalic // курсив в терминале выглядит плохо — вместо него приглушённый цвет
+	cfg.Emph.Color = sp(p.Muted)
 	cfg.BlockQuote.Color = sp(p.Muted)
 	cfg.Item.BlockPrefix = "• "
 	cfg.CodeBlock.Margin = up(0)
@@ -1673,11 +1676,11 @@ func (m *model) stopNow() {
 	if m.live != nil && (m.live.Text != "" || len(m.live.Steps) > 0) {
 		x := *m.live
 		x.TS = time.Now()
-		x.Text = strings.TrimSpace(x.Text + "\n\n⏹ *остановлено*")
-		x.Parts = append(append([]Part{}, x.Parts...), Part{S: "⏹ *остановлено*"})
+		x.Text = strings.TrimSpace(x.Text + "\n\n■ *остановлено*")
+		x.Parts = append(append([]Part{}, x.Parts...), Part{S: "■ *остановлено*"})
 		m.msgs = append(m.msgs, x)
 	} else {
-		m.info("⏹ остановлено")
+		m.info("■ остановлено")
 	}
 	m.busy, m.live, m.stopping, m.stopAt = false, nil, true, time.Now()
 }
