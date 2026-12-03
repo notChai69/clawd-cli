@@ -14,7 +14,7 @@ import (
 	"golang.org/x/term"
 )
 
-var version = "1.0.18"
+var version = "1.0.19"
 
 type opts struct {
 	print, cont, resume, noLogo bool
@@ -577,11 +577,16 @@ func runPrint(o opts) error {
 			case "user":
 				started = true
 			case "error":
+				if !started { // запрос не принят (чат открыт в другом окне и т.п.) — не висим вечно
+					return errors.New(e.S("text"))
+				}
 				if o.format == "text" {
 					fmt.Fprintln(os.Stderr, theme().Err.Render("✗ ")+e.S("text"))
 				}
 			case "noai":
 				return errors.New("ИИ выключен в настройках ClawdApp")
+			case "ask":
+				go printAsk(c, e)
 			case "_fatal":
 				return errors.New(e.S("text"))
 			case "reply":
