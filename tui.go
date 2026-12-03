@@ -1673,8 +1673,8 @@ func (m *model) stopNow() {
 	if m.live != nil && (m.live.Text != "" || len(m.live.Steps) > 0) {
 		x := *m.live
 		x.TS = time.Now()
-		x.Text = strings.TrimSpace(x.Text + "\n\n*⏹ остановлено*")
-		x.Parts = append(append([]Part{}, x.Parts...), Part{S: "*⏹ остановлено*"})
+		x.Text = strings.TrimSpace(x.Text + "\n\n⏹ *остановлено*")
+		x.Parts = append(append([]Part{}, x.Parts...), Part{S: "⏹ *остановлено*"})
 		m.msgs = append(m.msgs, x)
 	} else {
 		m.info("⏹ остановлено")
