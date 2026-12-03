@@ -1650,3 +1650,21 @@ func (m *Model) DeleteSel() {
 	m.row, m.col, m.selOn = r0, c0, false
 	m.repositionView()
 }
+
+// Pos — строка и столбец курсора (для отмены Ctrl+Z).
+func (m *Model) Pos() (int, int) { return m.row, m.col }
+
+// SetPos ставит курсор на строку/столбец (с обрезкой по границам).
+func (m *Model) SetPos(row, col int) {
+	if row < 0 {
+		row = 0
+	}
+	if row >= len(m.value) {
+		row = len(m.value) - 1
+	}
+	if row < 0 {
+		return
+	}
+	m.row = row
+	m.SetCursor(col)
+}

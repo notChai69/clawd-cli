@@ -174,6 +174,10 @@ type model struct {
 
 	hist    []string
 	histIdx int
+	draft   string // что было в поле до листания истории
+	undo    []undoSnap
+	redo    []undoSnap
+	undoT   time.Time
 	toast   string
 	toastAt time.Time
 }
@@ -196,7 +200,7 @@ func newModel(c *Conn, o opts) *model {
 	ta.Focus()
 	vp := viewport.New(80, 20)
 	vp.MouseWheelDelta = 3
-	return &model{c: c, o: o, th: th, ta: ta, vp: vp, up: true, follow: true, files: append([]string{}, o.files...), histIdx: -1}
+	return &model{c: c, o: o, th: th, ta: ta, vp: vp, up: true, follow: true, files: append([]string{}, o.files...), histIdx: -1, hist: loadHist()}
 }
 
 func tick() tea.Cmd {
@@ -875,8 +879,7 @@ func (m *model) send(text string) {
 		m.fail("не отправилось: " + err.Error())
 		return
 	}
-	m.hist = append(m.hist, text)
-	m.histIdx = -1
+	m.addHist(text)
 	m.msgs = append(m.msgs, Msg{Who: "me", Text: text, Via: "cli", Files: names, TS: time.Now()})
 	m.echo = text
 	m.files = nil
@@ -1370,6 +1373,26 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		k := msg.String()
 		m.sel.on = false
+		if m.ask == nil && m.tpick == nil {
+			switch k {
+			case "ctrl+z":
+				m.doUndo()
+				m.updatePalette()
+				m.layout()
+				return m, nil
+			case "ctrl+y", "ctrl+shift+z":
+				m.doRedo()
+				m.updatePalette()
+				m.layout()
+				return m, nil
+			}
+			pre := m.snap()
+			defer func() {
+				if m.ta.Value() != pre.v {
+					m.pushUndo(pre)
+				}
+			}()
+		}
 		if m.ask != nil && !m.picker {
 			cmd := m.askKey(msg)
 			m.layout()
@@ -1526,9 +1549,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
-			if m.ta.LineCount() <= 1 && len(m.hist) > 0 && (m.ta.Value() == "" || m.histIdx >= 0) {
+			row, _ := m.ta.Pos()
+			edge := (k == "up" && row == 0) || (k == "down" && row >= m.ta.LineCount()-1)
+			if edge && len(m.hist) > 0 && (m.histIdx >= 0 || (k == "up" && (m.ta.Value() == "" || m.ta.LineCount() <= 1))) {
 				if k == "up" {
 					if m.histIdx < 0 {
+						m.draft = m.ta.Value()
 						m.histIdx = len(m.hist) - 1
 					} else if m.histIdx > 0 {
 						m.histIdx--
@@ -1538,7 +1564,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						m.histIdx++
 					} else {
 						m.histIdx = -1
-						m.ta.Reset()
+						m.ta.SetValue(m.draft)
+						m.ta.CursorEnd()
+						m.draft = ""
 						return m, nil
 					}
 				}
@@ -1569,6 +1597,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.pal = nil
 			var cmd tea.Cmd
 			if strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "//") {
+				m.addHist(v)
 				cmd = m.command(v)
 			} else {
 				m.send(strings.TrimPrefix(v, "/"))
