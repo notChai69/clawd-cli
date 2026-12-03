@@ -367,7 +367,13 @@ func (m *model) askView() string {
 		}
 		b = append(b, strings.Join(tabs, " "))
 	}
-	b = append(b, "", th.Bold.Width(w).Render(q.Q))
+	head, rest, _ := strings.Cut(q.Q, "\n") // первая строка — вопрос, дальше подробности (зачем, команда) — бледно
+	b = append(b, "", th.Bold.Width(w).Render(head))
+	for _, ln := range strings.Split(rest, "\n") {
+		if strings.TrimSpace(ln) != "" {
+			b = append(b, th.Faint.Width(w).Render(ln))
+		}
+	}
 	if q.Multi {
 		b = append(b, th.Faint.Render("можно несколько"))
 	}
