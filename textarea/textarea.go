@@ -1277,11 +1277,12 @@ func (m Model) placeholderView() string {
 		case i == 0:
 			// first character of first line as cursor with character
 			m.Cursor.TextStyle = m.style.computedPlaceholder()
-			m.Cursor.SetChar(string(plines[0][0]))
+			pr := []rune(plines[0]) // по рунам, не по байтам: иначе кириллица разваливается («с» → «Ñ»)
+			m.Cursor.SetChar(string(pr[:min(1, len(pr))]))
 			s.WriteString(lineStyle.Render(m.Cursor.View()))
 
 			// the rest of the first line
-			s.WriteString(lineStyle.Render(style.Render(plines[0][1:] + strings.Repeat(" ", max(0, m.width-uniseg.StringWidth(plines[0]))))))
+			s.WriteString(lineStyle.Render(style.Render(string(pr[min(1, len(pr)):]) + strings.Repeat(" ", max(0, m.width-uniseg.StringWidth(plines[0]))))))
 		// remaining lines
 		case len(plines) > i:
 			// current line placeholder text
