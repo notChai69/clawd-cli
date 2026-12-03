@@ -11,11 +11,42 @@ import (
 
 type modelOpt struct{ id, name, desc string }
 
-var modelOpts = []modelOpt{
-	{"claude-opus-5-5", "Opus 5.5", "самый умный — по умолчанию"},
+// Сверху вниз: самая сильная семья → слабее, внутри семьи новее выше. Fable — только Чаю и совладельцам.
+var allModelOpts = []modelOpt{
+	{"claude-fable-5-2", "Fable 5.2", "самая сильная, дорогая"},
+	{"claude-fable-5-1", "Fable 5.1", "прошлая Fable"},
+	{"claude-fable-5", "Fable 5", "первая Fable"},
+	{"claude-opus-5-5", "Opus 5.5", "самый умный Opus — по умолчанию"},
+	{"claude-opus-5", "Opus 5", ""},
+	{"claude-opus-4-8", "Opus 4.8", ""},
+	{"claude-opus-4-7", "Opus 4.7", ""},
+	{"claude-opus-4-6", "Opus 4.6", ""},
 	{"claude-sonnet-5-5", "Sonnet 5.5", "быстрее, почти так же умно"},
+	{"claude-sonnet-5", "Sonnet 5", ""},
+	{"claude-sonnet-4-6", "Sonnet 4.6", ""},
 	{"claude-haiku-5-5", "Haiku 5.5", "очень быстрый, для простого"},
+	{"claude-haiku-4-5", "Haiku 4.5", ""},
 	{"codex", "Codex", "движок OpenAI вместо Claude"},
+}
+
+var modelOpts = allModelOpts
+
+// syncModelOpts — Fable видят только владелец и совладельцы (me.owner).
+func (m *model) syncModelOpts() {
+	modelOpts = modelOpts[:0:0]
+	for _, o := range allModelOpts {
+		if strings.HasPrefix(o.id, "claude-fable") && !m.me.B("owner") {
+			continue
+		}
+		modelOpts = append(modelOpts, o)
+	}
+}
+
+func family(id string) string {
+	if f := strings.Split(strings.TrimPrefix(id, "claude-"), "-"); len(f) > 0 {
+		return f[0]
+	}
+	return id
 }
 
 var effortOpts = []string{"", "low", "medium", "high", "xhigh", "max"}
@@ -34,8 +65,14 @@ func (m *model) curModel() (string, string) {
 }
 
 func modelIdx(id string) int {
+	id = strings.TrimSuffix(strings.ToLower(id), "[1m]")
 	for i, o := range modelOpts {
-		if o.id == id || (id != "" && strings.Contains(id, strings.ToLower(strings.Fields(o.name)[0]))) {
+		if o.id == id {
+			return i
+		}
+	}
+	for i, o := range modelOpts { // «opus», «claude-opus-4-5-2025…» → первая (новейшая) из семьи
+		if id != "" && (id == family(o.id) || strings.HasPrefix(id, o.id+"-")) {
 			return i
 		}
 	}
@@ -43,6 +80,7 @@ func modelIdx(id string) int {
 }
 
 func (m *model) openModels(arg string) {
+	m.syncModelOpts()
 	cur, eff := m.curModel()
 	if arg != "" {
 		a := strings.ToLower(arg)
@@ -52,8 +90,9 @@ func (m *model) openModels(arg string) {
 				return
 			}
 		}
+		a = strings.ReplaceAll(a, " ", "-")
 		for _, o := range modelOpts {
-			if strings.HasPrefix(strings.ToLower(o.name), a) || strings.HasPrefix(o.id, a) || strings.HasPrefix(o.id, "claude-"+a) {
+			if strings.HasPrefix(strings.ToLower(strings.ReplaceAll(o.name, " ", "-")), a) || strings.HasPrefix(o.id, a) || strings.HasPrefix(o.id, "claude-"+strings.ReplaceAll(a, ".", "-")) {
 				m.setModel(o.id, "", -1)
 				return
 			}
@@ -144,6 +183,9 @@ func (m *model) modelView() string {
 	var b []string
 	b = append(b, m.th.Accent.Bold(true).Render("🧠 Модель")+m.th.Faint.Render("   ↑↓ — модель · ←→ — глубина · Enter — выбрать · Esc — отмена"), "")
 	for i, o := range modelOpts {
+		if i > 0 && family(o.id) != family(modelOpts[i-1].id) {
+			b = append(b, m.th.Faint.Render("  ·"))
+		}
 		mark := "  "
 		if modelIdx(cur) == i {
 			mark = m.th.Ok.Render("✓ ")

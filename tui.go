@@ -136,6 +136,8 @@ type model struct {
 	pickQ      string   // поиск в выборе чатов
 	queue      []string // написано, пока он отвечал: уйдёт после done; повторный Enter — прервать и отправить
 	stopAt     time.Time
+	contText   string // упёрлись в лимит: «продолжу, когда лимит сбросится» (сервер продолжит сам)
+	contWait   bool   // ждём сброса (Esc — отменить)
 	flush      bool   // после done сразу отправить очередь
 	frozen     string // текст ответа, уже показанный до нашей реплики посреди хода
 	stopping   bool   // нажали Esc: хвост старого ответа не показываем до done
@@ -301,6 +303,9 @@ func (m *model) layout() {
 	}
 	if len(m.queue) > 0 {
 		vh -= lipgloss.Height(m.queueView())
+	}
+	if m.contText != "" {
+		vh -= lipgloss.Height(m.contView())
 	}
 	if vh < 3 {
 		vh = 3
@@ -810,6 +815,9 @@ func (m *model) View() string {
 	if len(m.queue) > 0 {
 		parts = append(parts, m.queueView())
 	}
+	if m.contText != "" {
+		parts = append(parts, m.contView())
+	}
 	bc := m.th.P.Border
 	if m.busy {
 		bc = m.th.P.Faint
@@ -1259,6 +1267,9 @@ func (m *model) onEvent(e Ev) tea.Cmd {
 		}
 		m.busy, m.live, m.frozen = false, nil, ""
 		m.flushQueue()
+	case "limit_wait":
+		m.contText, m.contWait = e.S("text"), e.F("until") > 0
+		m.layout()
 	case "info":
 		m.info(e.S("text"))
 	case "error":
@@ -1535,6 +1546,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if m.busy {
 				m.stopNow()
+			} else if m.contWait {
+				_ = m.c.Send(map[string]any{"t": "cont_cancel"})
+				m.contText, m.contWait = "", false
+				m.info("авто-продолжение отменено")
 			}
 			m.layout()
 			m.refresh()
@@ -1701,6 +1716,14 @@ func (m *model) stopNow() {
 		m.info("■ остановлено")
 	}
 	m.busy, m.live, m.stopping, m.stopAt = false, nil, true, time.Now()
+}
+
+func (m *model) contView() string {
+	b := []string{m.th.Warn.Render("⏸ ") + m.th.Text.Render(m.contText)}
+	if m.contWait {
+		b = append(b, m.th.Faint.Render("   Esc — cancel · или просто напиши сообщение"))
+	}
+	return lipgloss.NewStyle().PaddingLeft(3).Width(m.w).Render(strings.Join(b, "\n"))
 }
 
 func (m *model) queueView() string {
