@@ -338,15 +338,14 @@ Get-PSDrive -PSProvider FileSystem|?{$_.Used}|%{"Диск $($_.Name): {0:N0} Г�
 		return map[string]any{"text": "распаковал в " + dst}, nil
 	case "see":
 		tmp := filepath.Join(os.TempDir(), "clawd_see.jpg")
+		_ = os.Remove(tmp)
 		out, code := ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 Add-Type 'using System.Runtime.InteropServices;public class D{[DllImport("user32.dll")]public static extern bool SetProcessDPIAware();}';[D]::SetProcessDPIAware()|Out-Null
 $b=[Windows.Forms.SystemInformation]::VirtualScreen;$i=New-Object Drawing.Bitmap $b.Width,$b.Height
 $g=[Drawing.Graphics]::FromImage($i);$g.CopyFromScreen($b.Left,$b.Top,0,0,$i.Size)
 $k=[Math]::Min(1.0,1600/$b.Width);$w=[int]($b.Width*$k);$h=[int]($b.Height*$k)
 $s=New-Object Drawing.Bitmap $w,$h;$q=[Drawing.Graphics]::FromImage($s);$q.InterpolationMode='HighQualityBicubic';$q.DrawImage($i,0,0,$w,$h)
-$e=[Drawing.Imaging.ImageCodecInfo]::GetImageEncoders()|?{$_.MimeType -eq 'image/jpeg'};$p=New-Object Drawing.Imaging.EncoderParameters 1
-$p.Param[0]=New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality),[long]80
-$s.Save('`+psq(tmp)+`',$e,$p);"$($b.Width)x$($b.Height)"`, 40)
+$s.Save('`+psq(tmp)+`',[Drawing.Imaging.ImageFormat]::Jpeg);"$($b.Width)x$($b.Height)"`, 40)
 		if code != 0 {
 			return nil, errors.New("скриншот не вышел: " + strings.TrimSpace(out))
 		}

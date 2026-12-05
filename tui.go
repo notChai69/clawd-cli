@@ -22,6 +22,8 @@ import (
 
 type evMsg Ev
 
+type pasteFlushMsg struct{}
+
 // updMsg — нашлась новая версия (проверка при запуске) или обновление поставилось.
 type updMsg struct {
 	m    *manifest
@@ -117,14 +119,16 @@ var slashes = []slash{
 }
 
 type model struct {
-	c    *Conn
-	o    opts
-	th   Theme
-	md   *glamour.TermRenderer
-	mdW  int
-	vp   viewport.Model
-	ta   textarea.Model
-	w, h int
+	lastKey    time.Time // вставка в Windows-консоли приходит пачкой обычных нажатий — ловим по скорости
+	pasteFlush bool
+	c          *Conn
+	o          opts
+	th         Theme
+	md         *glamour.TermRenderer
+	mdW        int
+	vp         viewport.Model
+	ta         textarea.Model
+	w, h       int
 
 	msgs       []Msg
 	live       *Msg
@@ -1084,8 +1088,14 @@ func (m *model) onEvent(e Ev) tea.Cmd {
 	case "_linkup":
 		_ = m.c.Send(map[string]any{"t": "pc", "pc": e.S("pc")})
 		return nil
+	case "app": // ClawdApp закрыт — мозг просит программы ПК (Blender и пр.) у окна clawd
+		if e.S("op") == "mcp" {
+			go mcpServe(m.c, e)
+		}
+		return nil
 	case "me":
 		m.me = e
+		go mcpAnnounce(m.c)
 		if !m.booted {
 			m.booted = true
 			if linkID() != "" {
@@ -1386,6 +1396,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.vp, cmd = m.vp.Update(msg)
 		m.follow = m.vp.AtBottom()
 		return m, cmd
+	case pasteFlushMsg:
+		if time.Since(m.lastKey) < 30*time.Millisecond {
+			return m, tea.Tick(40*time.Millisecond, func(time.Time) tea.Msg { return pasteFlushMsg{} })
+		}
+		m.pasteFlush = false
+		m.updatePalette()
+		m.layout()
+		m.refresh()
+		return m, nil
 	case tea.KeyMsg:
 		k := msg.String()
 		if msg.Type == tea.KeyRunes && !printable(msg.Runes) {
@@ -1405,6 +1424,28 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.sel.on = false
+		now := time.Now()
+		burst := now.Sub(m.lastKey) < 12*time.Millisecond
+		m.lastKey = now
+		if burst && m.ask == nil && m.tpick == nil && !msg.Alt &&
+			(msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace || msg.Type == tea.KeyEnter || msg.Type == tea.KeyTab) {
+			// Вставка (Ctrl+V / ПКМ): клавиши летят быстрее человека — пишем в поле разом, Enter = новая строка, не отправка.
+			switch msg.Type {
+			case tea.KeyEnter:
+				m.ta.InsertString("\n")
+			case tea.KeyTab:
+				m.ta.InsertString("    ")
+			case tea.KeySpace:
+				m.ta.InsertString(" ")
+			default:
+				m.ta.InsertString(string(msg.Runes))
+			}
+			if !m.pasteFlush {
+				m.pasteFlush = true
+				return m, tea.Tick(40*time.Millisecond, func(time.Time) tea.Msg { return pasteFlushMsg{} })
+			}
+			return m, nil
+		}
 		if m.ask == nil && m.tpick == nil {
 			switch k {
 			case "ctrl+z":
