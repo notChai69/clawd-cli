@@ -108,6 +108,7 @@ var slashes = []slash{
 	{"limits", "", "лимиты подписки"},
 	{"update", "", "обновить clawd"},
 	{"model", "[модель]", "модель и глубина раздумий"},
+	{"skills", "[поиск]", "скиллы: вкл/выкл, скачать из каталога"},
 	{"theme", "[имя]", "тема — выбор стрелками с предпросмотром"},
 	{"game", "[игра]", "мини-игры и топ игроков — пока Клод работает"},
 	{"copy", "", "скопировать последний ответ"},
@@ -172,6 +173,8 @@ type model struct {
 	recon  bool        // только что переподключились
 	tpick  *themePick  // /theme — выбор темы
 	mpick  *modelPick  // /model
+	spick  *skillPick  // /skills
+	skills []any       // скиллы из conn: включённые = /команды
 
 	pal     []slash // подсказки команд
 	palIdx  int
@@ -300,6 +303,8 @@ func (m *model) layout() {
 		vh -= lipgloss.Height(m.themeView())
 	} else if m.mpick != nil {
 		vh -= lipgloss.Height(m.modelView())
+	} else if m.spick != nil {
+		vh -= lipgloss.Height(m.skillView())
 	} else if len(m.pal) > 0 {
 		vh -= m.overlayHeight()
 	} else if m.panelOn {
@@ -811,6 +816,8 @@ func (m *model) View() string {
 		parts = append(parts, m.themeView())
 	} else if m.mpick != nil {
 		parts = append(parts, m.modelView())
+	} else if m.spick != nil {
+		parts = append(parts, m.skillView())
 	} else if len(m.pal) > 0 {
 		parts = append(parts, m.paletteView())
 	} else if m.panelOn {
@@ -977,6 +984,8 @@ func (m *model) command(line string) tea.Cmd {
 		}
 		m.applyTheme(arg, true)
 		m.flash("тема " + arg)
+	case "skills", "skill", "скиллы":
+		m.openSkills(arg)
 	case "game", "games", "игра", "игры":
 		return m.openGame(arg)
 	case "model", "models", "модель", "effort":
@@ -1030,13 +1039,29 @@ func (m *model) command(line string) tea.Cmd {
 			"  PgUp/PgDn, колесо — прокрутка · ↑ в пустом поле — прошлое сообщение"}
 		var cmds []string
 		for _, s := range slashes {
-			cmds = append(cmds, "  "+m.th.Accent.Render(fmt.Sprintf("/%-9s", s.name))+" "+m.th.Muted.Render(strings.TrimSpace(s.args+" ")+s.desc))
+			cmds = append(cmds, "  "+m.th.Accent.Render(fmt.Sprintf("/%-9s", s.name))+" "+m.th.Muted.Render(strings.TrimSpace(s.args+" "+s.desc)))
 		}
-		m.openPanel("Справка", [][2]string{{"Клавиши", strings.Join(keys, "\n")}, {"Команды", strings.Join(cmds, "\n")}})
+		var sks []string
+		for _, s := range m.skillSlashes() {
+			sks = append(sks, "/"+s.name)
+		}
+		sk := m.th.Faint.Render("  нет включённых — /skills")
+		if len(sks) > 0 {
+			sk = m.th.Accent2.Width(m.w - 10).Render("  " + strings.Join(sks, " · "))
+		}
+		m.openPanel("Справка", [][2]string{{"Клавиши", strings.Join(keys, "\n")}, {"Скиллы (/имя задача)", sk}, {"Команды", strings.Join(cmds, "\n")}})
 	case "exit", "quit", "q":
 		return tea.Quit
 	default:
-		m.flash("нет команды /" + f[0])
+		if sk := m.skillByName(f[0]); sk != nil {
+			if !sk.B("on") {
+				m.flash("скилл " + f[0] + " выключен — включи в /skills")
+				return nil
+			}
+			m.send(line) // Клод сам разворачивает «/скилл задача»
+			return nil
+		}
+		m.flash("нет команды /" + f[0] + " — /skills: скиллы")
 	}
 	return nil
 }
@@ -1060,6 +1085,11 @@ func (m *model) updatePalette() {
 			m.pal = append(m.pal, s)
 		}
 	}
+	for _, s := range m.skillSlashes() {
+		if strings.HasPrefix(s.name, q) || (len(q) >= 2 && strings.Contains(s.name, q)) {
+			m.pal = append(m.pal, s)
+		}
+	}
 	if m.palIdx >= len(m.pal) {
 		m.palIdx = 0
 	}
@@ -1068,6 +1098,10 @@ func (m *model) updatePalette() {
 // --- события мозга ---
 
 func (m *model) onEvent(e Ev) tea.Cmd {
+	if m.onSkillEvent(e) {
+		m.layout()
+		return nil
+	}
 	if m.stopping {
 		switch e.T() {
 		case "done":
@@ -1096,6 +1130,7 @@ func (m *model) onEvent(e Ev) tea.Cmd {
 	case "me":
 		m.me = e
 		go mcpAnnounce(m.c)
+		_ = m.c.Send(map[string]any{"t": "conn"}) // скиллы → /команды в палитре
 		if !m.booted {
 			m.booted = true
 			if linkID() != "" {
@@ -1427,7 +1462,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		now := time.Now()
 		burst := now.Sub(m.lastKey) < 12*time.Millisecond
 		m.lastKey = now
-		if burst && m.ask == nil && m.tpick == nil && !msg.Alt &&
+		if burst && m.ask == nil && m.tpick == nil && m.spick == nil && m.mpick == nil && !msg.Alt &&
 			(msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace || msg.Type == tea.KeyEnter || msg.Type == tea.KeyTab) {
 			// Вставка (Ctrl+V / ПКМ): клавиши летят быстрее человека — пишем в поле разом, Enter = новая строка, не отправка.
 			switch msg.Type {
@@ -1477,6 +1512,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mpick != nil && !m.picker {
 			return m, m.modelKey(msg)
+		}
+		if m.spick != nil && !m.picker {
+			return m, m.skillKey(msg)
 		}
 		if m.game != nil && m.game.typing && k == "tab" && len(m.pal) == 0 && !m.picker { // обратно к игре
 			m.game.typing = false
