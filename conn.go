@@ -61,7 +61,7 @@ func dial(key string) (*websocket.Conn, error) {
 	h := http.Header{}
 	h.Set("X-K", key)
 	h.Set("User-Agent", "clawd-cli/"+version)
-	d := websocket.Dialer{HandshakeTimeout: 15 * time.Second, Proxy: http.ProxyFromEnvironment}
+	d := websocket.Dialer{HandshakeTimeout: 15 * time.Second, Proxy: proxyFor}
 	ws, resp, err := d.Dial(u.String(), h)
 	if err != nil {
 		if resp != nil && resp.StatusCode == 403 {
