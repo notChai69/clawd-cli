@@ -14,7 +14,7 @@ import (
 	"golang.org/x/term"
 )
 
-var version = "1.0.34"
+var version = "1.0.35"
 
 type opts struct {
 	print, cont, resume, noLogo bool
@@ -47,7 +47,8 @@ func usage() {
 	c("chats rm <id>", "удалить чат")
 	c("chats rename <id> <название>", "переименовать чат")
 	c("usage", "контекст и расход текущего чата")
-	c("limits", "лимиты подписки Claude")
+	c("limits", "лимиты и аккаунты текущего движка")
+	c("account ИМЯ", "сменить аккаунт текущего движка")
 	c("stop", "остановить текущий ответ")
 	c("config", "настройки (theme, server)")
 	c("doctor", "проверить связь и вход")
@@ -101,8 +102,13 @@ func main() {
 				die(err)
 			}
 			return
+		case "account":
+			if err := cmdLimits(strings.Join(args[1:], " ")); err != nil {
+				die(err)
+			}
+			return
 		case "limits":
-			if err := cmdLimits(); err != nil {
+			if err := cmdLimits(""); err != nil {
 				die(err)
 			}
 			return
@@ -395,9 +401,50 @@ func cmdUsage() error {
 }
 
 func limitLines(th Theme, e Ev) []string {
+	if e.S("error") != "" {
+		return []string{e.S("error")}
+	}
+	if e.S("engine") == "" {
+		return usageBars(th, e)
+	}
+	out := []string{"  " + e.S("engine") + " · использовано"}
+	if name := e.S("switched"); name != "" {
+		out = append(out, "  Выбран аккаунт "+name)
+	}
+	for _, value := range e.L("items") {
+		obj, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		account := Ev(obj)
+		mark := "  "
+		if account.B("active") {
+			mark = "▶ "
+		}
+		out = append(out, mark+account.S("name"))
+		if len(account.L("bars")) == 0 || !account.B("ok") || account.B("stale") {
+			out = append(out, "  Актуальные лимиты недоступны")
+			continue
+		}
+		out = append(out, usageBars(th, account)...)
+	}
+	if len(e.L("items")) == 0 {
+		out = append(out, "  Аккаунты недоступны")
+	}
+	if best := e.S("best"); best != "" {
+		out = append(out, "  Наибольший подтверждённый запас: "+best+" · /account "+best)
+	}
+	return append(out, "  /account ИМЯ — сменить общий аккаунт")
+}
+
+func usageBars(th Theme, e Ev) []string {
 	var out []string
 	for _, b := range e.L("bars") {
-		m := Ev(b.(map[string]any))
+		obj, ok := b.(map[string]any)
+		if !ok {
+			continue
+		}
+		m := Ev(obj)
 		reset := ""
 		if r := m.S("reset"); r != "" {
 			if t, err := time.Parse(time.RFC3339, r); err == nil {
@@ -414,13 +461,22 @@ func limitLines(th Theme, e Ev) []string {
 
 var msk = time.FixedZone("MSK", 3*3600)
 
-func cmdLimits() error {
+func cmdLimits(name string) error {
 	th := theme()
 	return withConn(func(c *Conn, me Ev) error {
-		_ = c.Send(map[string]any{"t": "limits"})
-		e, err := c.wait(20*time.Second, "limits", "error")
+		request := map[string]any{"t": "limits"}
+		if name != "" {
+			request = map[string]any{"t": "cli_account", "name": name}
+		}
+		if err := c.Send(request); err != nil {
+			return err
+		}
+		e, err := c.wait(70*time.Second, "limits", "error")
 		if err != nil {
 			return err
+		}
+		if msg := e.S("error"); msg != "" {
+			return errors.New(msg)
 		}
 		fmt.Println(strings.Join(limitLines(th, e), "\n"))
 		return nil

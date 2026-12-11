@@ -105,7 +105,8 @@ var slashes = []slash{
 	{"stop", "", "остановить ответ (Esc)"},
 	{"compact", "", "сжать чат, освободить контекст"},
 	{"usage", "", "контекст и расход чата"},
-	{"limits", "", "лимиты подписки"},
+	{"limits", "", "лимиты и аккаунты текущего движка"},
+	{"account", "ИМЯ", "сменить аккаунт текущего движка"},
 	{"update", "", "обновить clawd"},
 	{"model", "[модель]", "модель и глубина раздумий"},
 	{"skills", "[поиск]", "скиллы: вкл/выкл, скачать из каталога"},
@@ -969,6 +970,17 @@ func (m *model) command(line string) tea.Cmd {
 			}
 			return updMsg{m: nm, done: true}
 		}
+	case "account":
+		req := map[string]any{"t": "limits"}
+		if arg != "" {
+			req = map[string]any{"t": "cli_account", "name": arg}
+		}
+		if err := m.c.Send(req); err != nil {
+			m.fail(err.Error())
+			return nil
+		}
+		m.limits = nil
+		m.openPanel("Использование", m.usageSecs())
 	case "usage", "cost", "context", "limits":
 		_ = m.c.Send(map[string]any{"t": "usage"})
 		_ = m.c.Send(map[string]any{"t": "limits"})
