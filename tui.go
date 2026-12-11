@@ -172,6 +172,8 @@ type model struct {
 	asks   []*askState // следующие вопросы
 	game   *gameUI     // /game поверх чата
 	recon  bool        // только что переподключились
+	downAt time.Time   // когда пропала связь
+	reconN int         // сколько раз подряд переподключались (одна строка вместо спама)
 	tpick  *themePick  // /theme — выбор темы
 	mpick  *modelPick  // /model
 	spick  *skillPick  // /skills
@@ -860,6 +862,27 @@ func (m *model) View() string {
 
 // --- действия ---
 
+// reconNote — «связь восстановлена» без спама: короткие обрывы (<5 с) молча,
+// повторы подряд правят одну строку (×N), а не добавляют новые.
+func (m *model) reconNote() {
+	if m.downAt.IsZero() {
+		return // первое подключение
+	}
+	d := time.Since(m.downAt)
+	m.downAt = time.Time{}
+	if d < 5*time.Second {
+		return
+	}
+	if n := len(m.msgs); n > 0 && m.msgs[n-1].Who == "info" && strings.HasPrefix(m.msgs[n-1].Text, "связь восстановлена") {
+		m.reconN++
+		m.msgs[n-1].Text = fmt.Sprintf("связь восстановлена ×%d (последний обрыв %s)", m.reconN, d.Round(time.Second))
+		m.msgs[n-1].cache = ""
+		return
+	}
+	m.reconN = 1
+	m.info(fmt.Sprintf("связь восстановлена (не было %s)", d.Round(time.Second)))
+}
+
 func (m *model) info(s string)  { m.msgs = append(m.msgs, Msg{Who: "info", Text: s}) }
 func (m *model) fail(s string)  { m.msgs = append(m.msgs, Msg{Who: "error", Text: s}) }
 func (m *model) flash(s string) { m.toast, m.toastAt = s, time.Now() }
@@ -1334,10 +1357,14 @@ func (m *model) onEvent(e Ev) tea.Cmd {
 	case "noai":
 		m.info("ИИ выключен в ClawdApp — включи кнопку AI в приложении")
 	case "_conn":
+		was := m.up
 		m.up = e.B("up")
 		m.recon = m.up
+		if !m.up && was {
+			m.downAt = time.Now()
+		}
 		if m.up {
-			m.info("связь восстановлена")
+			m.reconNote()
 			if m.chats != nil && m.chats.S("cur") != "" && !m.fresh {
 				m.skipH = 0
 				_ = m.c.Send(map[string]any{"t": "chat_open", "id": m.chats.S("cur")}) // окно на сервере могли сложить — вернуть свой чат
